@@ -1,6 +1,6 @@
 {
   "name": "@floorlaunchpad/sdk",
-  "version": "0.7.0",
+  "version": "0.8.1",
   "description": "The FLOOR Program in TypeScript: the math, the quoter, decoders, PDAs and instruction builders for Solana and EVM",
   "license": "Apache-2.0",
   "type": "module",
@@ -71,6 +71,21 @@
       "import": "./dist/burn.js",
       "default": "./dist/burn.js"
     },
+    "./scaledUi": {
+      "types": "./src/scaledUi.ts",
+      "import": "./dist/scaledUi.js",
+      "default": "./dist/scaledUi.js"
+    },
+    "./stockRefresh": {
+      "types": "./src/stockRefresh.ts",
+      "import": "./dist/stockRefresh.js",
+      "default": "./dist/stockRefresh.js"
+    },
+    "./reprice": {
+      "types": "./src/reprice.ts",
+      "import": "./dist/reprice.js",
+      "default": "./dist/reprice.js"
+    },
     "./evm/keccak": {
       "types": "./src/evm/keccak.ts",
       "import": "./dist/evm/keccak.js",
@@ -95,6 +110,11 @@
       "types": "./src/evm/router.ts",
       "import": "./dist/evm/router.js",
       "default": "./dist/evm/router.js"
+    },
+    "./evm/venues": {
+      "types": "./src/evm/venues.ts",
+      "import": "./dist/evm/venues.js",
+      "default": "./dist/evm/venues.js"
     },
     "./evm/chains": {
       "types": "./src/evm/chains.ts",
@@ -365,6 +385,11 @@
       "types": "./src/v2/market-evm.ts",
       "import": "./dist/v2/market-evm.js",
       "default": "./dist/v2/market-evm.js"
+    },
+    "./math/v2/escrow": {
+      "types": "./src/math/v2/escrow.ts",
+      "import": "./dist/math/v2/escrow.js",
+      "default": "./dist/math/v2/escrow.js"
     },
     "./math/v2/team": {
       "types": "./src/math/v2/team.ts",

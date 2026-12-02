@@ -24,7 +24,7 @@ Node 22.18 or newer. The package ships compiled JavaScript in `dist/` with the t
 
 | You are | Start here |
 |---|---|
-| An aggregator or router | [docs/aggregator.md](docs/aggregator.md): find a route, quote it, build the Solana instructions or the EVM call |
+| An aggregator or router | [docs/aggregator.md](docs/aggregator.md): find a route, quote it, build the Solana instructions or the EVM call; on EVM, any coin in or out through `FloorRouter` (`buy` / `sell` / `swap`, both builds booked in `FLOOR_ROUTER_ADDRESSES`) |
 | A wallet | [docs/wallet.md](docs/wallet.md): decode what a transaction does, read errors, build a claim |
 | A bot or indexer | [docs/bot.md](docs/bot.md): read launches, follow the stream, decode logs |
 | Anyone paging an indexer list | [docs/cursor-pages.md](docs/cursor-pages.md): which key each route pages by, the defaults and the limits |
@@ -34,6 +34,17 @@ Node 22.18 or newer. The package ships compiled JavaScript in `dist/` with the t
 ## Show the floor on your chart
 
 A launch's floor is the price the program's own money stands behind. Drawing it under the price line shows holders what backs them. [docs/floor-line.md](docs/floor-line.md) says what we ask, which field to read (the Partner API, a trade event or the SDK), how to draw the line in Lightweight Charts, TradingView or plain SVG, and what to watch for (units, burns, the gap between floor and price, graduation). [examples/floor-line.html](examples/floor-line.html) is a working token page with the line, the FLOOR price and every snippet.
+
+## Timelock
+
+The upgrade timelock is on its first step: a 1-hour delay between scheduling an upgrade and running it. It stays at 1 hour for 3 days, then moves to 6 hours for a week, then to 1 day, then to 1 week. The dates are not set yet.
+
+| Step | Upgrade delay |
+|---|---|
+| 1 | 1 hour |
+| 2 | 6 hours |
+| 3 | 1 day |
+| 4 | 1 week |
 
 ## Versions
 

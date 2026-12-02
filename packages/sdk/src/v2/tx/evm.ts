@@ -1,6 +1,7 @@
 
 
-import { bytesToHex, checksumAddress, decodeAbi, encodeCall, hexToBytes } from "../../evm/abi.ts";
+import { bytesToHex, checksumAddress, decodeAbi, encodeAbi, encodeCall, hexToBytes } from "../../evm/abi.ts";
+import { keccak256 } from "../../evm/keccak.ts";
 import type { AbiValue } from "../../evm/abi.ts";
 import { teamSlotHandleId } from "../../handle.ts";
 import { freshRegistryPrice } from "../../registryPrice.ts";
@@ -18,6 +19,14 @@ export const EVM_V2_TX = {
   createLaunch: evmSignature("createLaunch"),
 
   teamSlotAdd: evmSignature("teamSlotAdd"),
+
+  teamSlotAddDeal: evmSignature("teamSlotAddDeal"),
+
+  dealEscrowOpen: evmSignature("dealEscrowOpen"),
+  dealEscrowArm: evmSignature("dealEscrowArm"),
+  dealEscrowRelease: evmSignature("dealEscrowRelease"),
+  dealEscrowRefund: evmSignature("dealEscrowRefund"),
+  dealEscrowCancel: evmSignature("dealEscrowCancel"),
   unlockCreatorBuy: evmSignature("unlockCreatorBuy"),
   claim: evmSignature("claim"),
 
@@ -35,6 +44,8 @@ export const EVM_V2_TX_VIEWS = {
   traderRef: { sig: evmSignature("traderRef"), ret: ["address[3]"] },
   launchCount: { sig: evmSignature("launchCount"), ret: ["uint256"] },
   predictToken: { sig: evmSignature("predictToken"), ret: ["address"] },
+
+  dealEscrowMarketCap: { sig: evmSignature("dealEscrowMarketCap"), ret: ["uint256"] },
 
   ogUserOf: { sig: evmSignature("ogUserOf"), ret: ["uint64", "uint64", "bool"] },
   ogCount: { sig: evmSignature("ogCount"), ret: ["uint16", "uint64"] },
@@ -124,6 +135,13 @@ export function teamSlotAddCallV2(p: { floorAmm: string; launchId: bigint; membe
   return call(p.floorAmm, EVM_V2_TX.teamSlotAdd, [p.launchId, hexToBytes(key), BigInt(kind), p.shares, false]);
 }
 
+export function teamSlotAddDealCall(p: { floorAmm: string; launchId: bigint; member: SlotMemberEvm; shares: bigint; dealFeeBps: number }): EvmCall {
+  if (p.shares <= 0n) throw new RangeError("teamSlotAddDeal: shares > 0 (NothingToDo)");
+  if (!Number.isInteger(p.dealFeeBps) || p.dealFeeBps < 0 || p.dealFeeBps > 0xffff) throw new RangeError("teamSlotAddDeal: dealFeeBps is a uint16");
+  const { key, kind } = slotMemberKeyEvm(p.member);
+  return call(p.floorAmm, EVM_V2_TX.teamSlotAddDeal, [p.launchId, hexToBytes(key), BigInt(kind), p.shares, BigInt(p.dealFeeBps)]);
+}
+
 export const unlockCreatorBuyCallV2 = (p: { floorAmm: string; launchId: bigint }): EvmCall => call(p.floorAmm, EVM_V2_TX.unlockCreatorBuy, [p.launchId]);
 
 export const EVM_V2_TX_ONE_PRESS = {
@@ -164,3 +182,35 @@ export const traderRefDataV2 = (trader: string): string => bytesToHex(encodeCall
 export const decodeTraderRefV2 = (data: string | Uint8Array): string[] => (decodeAbi(EVM_V2_TX_VIEWS.traderRef.ret, data)[0] as string[]).map((a) => checksumAddress(a));
 
 export const predictTokenDataV2 = (creator: string, salt: string): string => bytesToHex(encodeCall(EVM_V2_TX_VIEWS.predictToken.sig, [creator, hexToBytes(salt)]));
+
+export function dealEscrowIdEvm(launchId: bigint, kol: string, ref32: Uint8Array): string {
+  if (ref32.length !== 32) throw new RangeError("dealEscrow: ref32 is 32 bytes");
+  return bytesToHex(keccak256(encodeAbi(["uint256", "address", "bytes32"], [launchId, kol, ref32])));
+}
+
+export function dealEscrowOpenCall(p: { floorAmm: string; launchId: bigint; kol: string; ref32: Uint8Array; assetIsToken: boolean; quote: string; targets: readonly bigint[]; amounts: readonly bigint[]; expiry: bigint }): EvmCall {
+  const n = p.targets.length;
+  if (n < 1 || n > 8 || p.amounts.length !== n) throw new RangeError("dealEscrowOpen: 1..=8 steps, one amount each (DealEscrowSteps)");
+  if (p.ref32.length !== 32) throw new RangeError("dealEscrowOpen: ref32 is 32 bytes");
+  const total = p.amounts.reduce((a, b) => a + b, 0n);
+  const value = !p.assetIsToken && p.quote.toLowerCase() === NATIVE ? total : 0n;
+  return call(p.floorAmm, EVM_V2_TX.dealEscrowOpen, [p.launchId, p.kol, p.ref32, p.assetIsToken, [...p.targets], [...p.amounts], p.expiry], value);
+}
+
+export function dealEscrowArmCall(floorAmm: string, escrow: string, step: number): EvmCall {
+  if (!Number.isInteger(step) || step < 0 || step > 7) throw new RangeError("dealEscrowArm: step in 0..8");
+  return call(floorAmm, EVM_V2_TX.dealEscrowArm, [hexToBytes(escrow), BigInt(step)]);
+}
+
+export function dealEscrowReleaseCall(floorAmm: string, escrow: string, step: number): EvmCall {
+  if (!Number.isInteger(step) || step < 0 || step > 7) throw new RangeError("dealEscrowRelease: step in 0..8");
+  return call(floorAmm, EVM_V2_TX.dealEscrowRelease, [hexToBytes(escrow), BigInt(step)]);
+}
+
+export function dealEscrowRefundCall(floorAmm: string, escrow: string): EvmCall {
+  return call(floorAmm, EVM_V2_TX.dealEscrowRefund, [hexToBytes(escrow)]);
+}
+
+export function dealEscrowCancelCall(floorAmm: string, escrow: string): EvmCall {
+  return call(floorAmm, EVM_V2_TX.dealEscrowCancel, [hexToBytes(escrow)]);
+}

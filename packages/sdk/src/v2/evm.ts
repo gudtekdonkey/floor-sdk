@@ -1,6 +1,6 @@
 
 
-import { decodeAbi, encodeAbi, encodeCall, eventTopic, functionSelector, hexToBytes, bytesToHex } from "../evm/abi.ts";
+import { checksumAddress, decodeAbi, encodeAbi, encodeCall, eventTopic, functionSelector, hexToBytes, bytesToHex } from "../evm/abi.ts";
 import { keccak256 } from "../evm/keccak.ts";
 import type { AbiValue } from "../evm/abi.ts";
 import { claimCall } from "../evm/floor/calls.ts";
@@ -13,6 +13,8 @@ import type { SplitRow } from "../math/v2/split.ts";
 import type { Supply } from "../math/v2/supply.ts";
 import { evmSignature } from "../generated/index.ts";
 import { CLAIM_BITS, CLAIM_KNOWN_MASKS } from "../generated/index.ts";
+import { slotMemberKeyEvm } from "./tx/evm.ts";
+import type { SlotMemberEvm } from "./tx/evm.ts";
 import { EVM_EVENT_SCHEMAS } from "../abi/evm.gen.ts";
 import { V2_EVENT_FIELD_NAMES } from "../abi/evm-event-names.ts";
 
@@ -22,7 +24,7 @@ export const CLAIM_KNOWN_V2_EVM = CLAIM_KNOWN_MASKS.evm.v2;
 
 const BOOK_RANGE = "(uint128,uint128,uint64,uint64,uint64,uint128,uint16,uint16,uint8,uint8)";
 
-const LAUNCH_BOOK = `(uint128,uint128,uint128,uint128[],uint8,${BOOK_RANGE}[48],uint128,uint64,uint64[],uint128[],uint8,uint8,uint128[],uint128[],uint128,uint64,bool,uint32[5],uint128,uint64,bool)`;
+const LAUNCH_BOOK = `(uint128,uint128,uint128,uint128[],uint8,${BOOK_RANGE}[48],uint128,uint64,uint64[],uint128[],uint8,uint8,uint128[],uint128[],uint128,uint64,bool,uint32[5],uint128,uint64,bool,uint32)`;
 
 const BUY_OUT = "(uint256,uint256,uint256,uint128,uint8,bool,bool)";
 
@@ -66,6 +68,8 @@ export const V2_TOKEN_VIEWS = {
 
 export const V2_CALLS = {
   creditBacking: evmSignature("creditBacking"),
+
+  creditPlatform: evmSignature("creditPlatform"),
 } as const;
 
 export const V2_TOKEN_CALLS = {
@@ -91,6 +95,17 @@ const NATIVE = "0x0000000000000000000000000000000000000000";
 export function creditBackingCall(amm: string, launchId: bigint, quote: string, amount: bigint): EvmCall {
   if (amount <= 0n) throw new RangeError("creditBacking: amount must be > 0 (NothingToDo)");
   return call(amm, V2_CALLS.creditBacking, [launchId, amount], quote.toLowerCase() === NATIVE ? amount : 0n);
+}
+
+export function creditPlatformCall(amm: string, launchId: bigint, quote: string, amount: bigint, memo: Uint8Array = new Uint8Array(32)): EvmCall {
+  if (amount <= 0n) throw new RangeError("creditPlatform: amount must be > 0 (NothingToDo)");
+  if (memo.length !== 32) throw new RangeError("creditPlatform: the memo is 32 bytes");
+  return call(amm, V2_CALLS.creditPlatform, [launchId, amount, memo], quote.toLowerCase() === NATIVE ? amount : 0n);
+}
+
+export function setDealFeeCapCall(amm: string, capBps: number): EvmCall {
+  if (!Number.isInteger(capBps) || capBps < 0 || capBps > 5000) throw new RangeError("setDealFeeCap: capBps in 0..=5000");
+  return call(amm, evmSignature("setDealFeeCap"), [BigInt(capBps)]);
 }
 
 export function claimV2Call(p: { floorAmm: string; wallet: string; types: number; quotes: readonly string[]; launchIds?: readonly bigint[] }): EvmCall {
@@ -130,6 +145,8 @@ export interface LaunchBookV2 {
   ckAtF: bigint; ckFloorTokens: bigint;
 
   kpot: boolean; kAtF: bigint; kFloorTokens: bigint;
+
+  kKept?: number;
   graduated: boolean;
 
   feePpm: number[];
@@ -147,7 +164,14 @@ function one(name: keyof typeof V2_VIEWS, data: string | Uint8Array): AbiValue[]
 }
 
 export function decodeLaunchBook(data: string | Uint8Array): LaunchBookV2 {
-  const [t] = one("launchBook", data) as AbiValue[][];
+
+  const [t] = (() => {
+    try {
+      return one("launchBook", data) as AbiValue[][];
+    } catch {
+      return decodeAbi([LAUNCH_BOOK.replace(/,uint32\)$/, ")")], data) as AbiValue[][];
+    }
+  })();
   const nR = n(t[4]);
   const ranges = (t[5] as AbiValue[][]).slice(0, nR).map((r) => ({
     sqrtA: big(r[0]), sqrtB: big(r[1]), tokens: big(r[2]), askLeft: big(r[3]), back: big(r[4]), place: big(r[5]),
@@ -158,6 +182,7 @@ export function decodeLaunchBook(data: string | Uint8Array): LaunchBookV2 {
     sqrtLMax: big(t[6]), floorTokens: big(t[7]), bandTokens: bigs(t[8]), bandEdge: bigs(t[9]), nBands: n(t[10]), nC: n(t[11]),
     bandF: bigs(t[12]), bandFClaim: bigs(t[13]), ckAtF: big(t[14]), ckFloorTokens: big(t[15]), graduated: t[16] as boolean, feePpm: nums(t[17]),
     kAtF: big(t[18]), kFloorTokens: big(t[19]), kpot: t[20] as boolean,
+    ...(t.length > 21 && n(t[21]) !== 0 && { kKept: n(t[21]) }),
   };
 }
 export function decodeSimBuy(data: string | Uint8Array): SimBuyV2 {
@@ -236,11 +261,16 @@ export const V2_EVENTS = Object.fromEntries(
 
 export const V2_EVENTS_ELSEWHERE = [
   "Initialized", "LaunchCreated", "PayoutOwed", "TeamSlotOpened", "Upgraded", "Approval", "Transfer", "EIP712DomainChanged", "Claimed", "ClaimSkipped",
-  "HolderWithdrawn", "PlatformWithdrawn", "PayoutClaimed", "PotsSwept", "TeamBuyClaimed", "TeamShareBoughtClaimed", "CreatorBuyUnlocked",
+  "HolderWithdrawn", "PlatformWithdrawn", "PayoutClaimed", "PotsSwept", "BookRelayed" , "TeamBuyClaimed", "TeamShareBoughtClaimed", "CreatorBuyUnlocked",
   "TeamSlotMember",
+  "DealFeePaid", "PlatformCredited", "TeamSlotDealFee",
+  "DealEscrowOpened", "DealEscrowArmed", "DealEscrowReleased", "DealEscrowRefunded", "DealEscrowCancelAgreed", "DealEscrowCancelled",
+  "DealEscrowTermsV3", "DealEscrowSplit", "DealEscrowProofSubmitted", "DealEscrowProofObjected",
+  "TeamSlotAgency", "TeamSlotAgencyPaid",
 
   "ConfigWritten", "HandleBound", "HandleOwedMoved", "MetadataBaseSet", "NativeCreateFeeSet", "PriceUpdaterSet", "QuoteCapSet",
   "QuoteWritten", "TraderRefCleared", "TraderRefOpened", "TreasurySet",
+  "DealFeeCapSet",
 ] as const;
 
 let topics: Map<string, keyof typeof V2_EVENTS> | undefined;
@@ -302,7 +332,7 @@ export function evmSettleInputsV2(b: LaunchBookV2, row: SplitRow, sup: Supply, m
     bandEdge: pad(b.bandEdge, BIDS_MAX + 1, 0n).slice(0, BIDS_MAX + 1), bandMoney: pad(b.bandMoney, BIDS_MAX, 0n).slice(0, BIDS_MAX),
     bandTokens: pad(b.bandTokens, BIDS_MAX, 0n).slice(0, BIDS_MAX), bandF: pad(b.bandF, BIDS_MAX, 0n).slice(0, BIDS_MAX),
     bandFClaim: pad(b.bandFClaim, BIDS_MAX, 0n).slice(0, BIDS_MAX), ckAtF: b.ckAtF, ckFloorTokens: b.ckFloorTokens,
-    kpot: b.kpot, kAtF: b.kAtF, kFloorTokens: b.kFloorTokens,
+    kpot: b.kpot, kAtF: b.kAtF, kFloorTokens: b.kFloorTokens, ...(b.kKept ? { kKept: b.kKept } : {}),
     feePpm: [...b.feePpm], graduated: b.graduated,
 
     feeStartPpm: curve ? [...curve.feeStartPpm] : [0, 0, 0, 0, 0], sqrtFeeA: curve?.sqrtFeeA ?? 0n, sqrtFeeB: curve?.sqrtFeeB ?? 0n,
@@ -355,4 +385,173 @@ export async function readHolderV2(
   const x = decodeTokenPosition(pos);
   const standing = holderStandingV2({ address: p.address, code, optedIn: decodeOptedIn(opted), program: p.program });
   return { amount: x.amount, owed: x.owed, indexSnap: x.indexSnap, standing, optIn: standing.weight === "contract-not-opted-in" ? optInCall(p.token) : null };
+}
+
+export const DEAL_V3_STEP = { mcap: 0, volume: 1, upfront: 2 } as const;
+
+export const DEAL_V3_PROOF = { none: 0, waiting: 1, submitted: 2, objected: 3, resubmitted: 4 } as const;
+export const DEAL_AGENCY_BPS_MAX = 3_000;
+export const DEAL_PROOF_WINDOW_SECS = 86_400n;
+
+const DEAL_TERMS_V3 = "(uint8[],uint256[],uint256[],uint8,address,uint16,int64)";
+export const DEAL_V3_CALLS = {
+  dealEscrowOpenV3: `dealEscrowOpenV3(uint256,address,bytes32,bool,${DEAL_TERMS_V3})`,
+  dealEscrowArmV3: "dealEscrowArmV3(bytes32,uint8)",
+  dealEscrowReleaseV3: "dealEscrowReleaseV3(bytes32,uint8)",
+  dealEscrowSubmitProof: "dealEscrowSubmitProof(bytes32,uint8,bytes32)",
+  dealEscrowObject: "dealEscrowObject(bytes32,uint8)",
+  teamSlotAddDealV3: "teamSlotAddDealV3(uint256,bytes32,uint8,uint256,uint16,address,uint16)",
+} as const;
+export const DEAL_V3_VIEWS = {
+  refVolume: { sig: "refVolume(uint256,address)", ret: ["uint256"] },
+  teamSlotAgencyOf: { sig: "teamSlotAgencyOf(uint256,uint8)", ret: ["address", "uint16"] },
+  dealEscrowV3Of: {
+    sig: "dealEscrowV3Of(bytes32)",
+    ret: ["(uint8,uint8[8],uint8[8],int64[8],bytes32[8],address,uint16,uint256,uint256)"],
+  },
+} as const;
+
+export interface DealTermsV3Input {
+  kinds: readonly number[];
+  targets: readonly bigint[];
+  amounts: readonly bigint[];
+
+  proofMask: number;
+
+  agency: string;
+  agencyBps: number;
+  expiry: bigint;
+}
+
+const stepOk = (name: string, step: number): bigint => {
+  if (!Number.isInteger(step) || step < 0 || step > 7) throw new RangeError(`${name}: step in 0..8 (DealEscrowSteps)`);
+  return BigInt(step);
+};
+
+export function dealEscrowOpenV3Call(p: { floorAmm: string; launchId: bigint; kol: string; ref32: Uint8Array; assetIsToken: boolean; quote: string; terms: DealTermsV3Input }): EvmCall {
+  const t = p.terms;
+  const n = t.kinds.length;
+  if (n < 1 || n > 8 || t.targets.length !== n || t.amounts.length !== n) throw new RangeError("dealEscrowOpenV3: 1..=8 steps, one target and amount each (DealEscrowSteps)");
+  if (!Number.isInteger(t.proofMask) || t.proofMask < 0 || t.proofMask >> n !== 0) throw new RangeError("dealEscrowOpenV3: proofMask bits only below n (DealEscrowSteps)");
+  if (t.kinds.some((k) => k !== 0 && k !== 1 && k !== 2)) throw new RangeError("dealEscrowOpenV3: kinds are 0 (market cap), 1 (volume), 2 (up front)");
+  const hasAgency = t.agency.toLowerCase() !== NATIVE;
+  if (hasAgency !== (t.agencyBps !== 0) || t.agencyBps < 0 || t.agencyBps > DEAL_AGENCY_BPS_MAX) throw new RangeError("dealEscrowOpenV3: an agency needs 1..=3000 bps, none needs 0 (DealEscrowAgency)");
+  if (p.ref32.length !== 32) throw new RangeError("dealEscrowOpenV3: ref32 is 32 bytes");
+  const total = t.amounts.reduce((a, b) => a + b, 0n);
+  const value = !p.assetIsToken && p.quote.toLowerCase() === NATIVE ? total : 0n;
+  const terms: AbiValue[] = [t.kinds.map(BigInt), [...t.targets], [...t.amounts], BigInt(t.proofMask), t.agency, BigInt(t.agencyBps), t.expiry];
+  return call(p.floorAmm, DEAL_V3_CALLS.dealEscrowOpenV3, [p.launchId, p.kol, p.ref32, p.assetIsToken, terms], value);
+}
+
+export const dealEscrowArmV3Call = (floorAmm: string, escrow: string, step: number): EvmCall =>
+  call(floorAmm, DEAL_V3_CALLS.dealEscrowArmV3, [hexToBytes(escrow), stepOk("dealEscrowArmV3", step)]);
+
+export const dealEscrowReleaseV3Call = (floorAmm: string, escrow: string, step: number): EvmCall =>
+  call(floorAmm, DEAL_V3_CALLS.dealEscrowReleaseV3, [hexToBytes(escrow), stepOk("dealEscrowReleaseV3", step)]);
+
+export function dealEscrowSubmitProofCall(floorAmm: string, escrow: string, step: number, proofHash: Uint8Array): EvmCall {
+  if (proofHash.length !== 32) throw new RangeError("dealEscrowSubmitProof: the hash is 32 bytes");
+  return call(floorAmm, DEAL_V3_CALLS.dealEscrowSubmitProof, [hexToBytes(escrow), stepOk("dealEscrowSubmitProof", step), proofHash]);
+}
+
+export const dealEscrowObjectCall = (floorAmm: string, escrow: string, step: number): EvmCall =>
+  call(floorAmm, DEAL_V3_CALLS.dealEscrowObject, [hexToBytes(escrow), stepOk("dealEscrowObject", step)]);
+
+export function teamSlotAddDealV3Call(p: { floorAmm: string; launchId: bigint; member: SlotMemberEvm; shares: bigint; dealFeeBps: number; agency: string; agencyBps: number }): EvmCall {
+  if (p.shares <= 0n) throw new RangeError("teamSlotAddDealV3: shares > 0 (NothingToDo)");
+  if (!Number.isInteger(p.dealFeeBps) || p.dealFeeBps < 0 || p.dealFeeBps > 0xffff) throw new RangeError("teamSlotAddDealV3: dealFeeBps is a uint16");
+  const hasAgency = p.agency.toLowerCase() !== NATIVE;
+  if (!Number.isInteger(p.agencyBps) || hasAgency !== (p.agencyBps !== 0) || p.agencyBps < 0 || p.agencyBps > DEAL_AGENCY_BPS_MAX) {
+    throw new RangeError("teamSlotAddDealV3: an agency needs 1..=3000 bps, none needs 0 (DealEscrowAgency)");
+  }
+  const { key, kind } = slotMemberKeyEvm(p.member);
+  return call(p.floorAmm, DEAL_V3_CALLS.teamSlotAddDealV3, [p.launchId, hexToBytes(key), BigInt(kind), p.shares, BigInt(p.dealFeeBps), p.agency, BigInt(p.agencyBps)]);
+}
+
+export const teamSlotAgencyOfData = (launchId: bigint, place: number): string => {
+  if (!Number.isInteger(place) || place < 0 || place > 9) throw new RangeError("teamSlotAgencyOf: place in 0..10 (BadArgument)");
+  return bytesToHex(encodeCall(DEAL_V3_VIEWS.teamSlotAgencyOf.sig, [launchId, BigInt(place)]));
+};
+export function decodeTeamSlotAgencyOf(data: string | Uint8Array): { agency: string; agencyBps: number } | null {
+  const [a, bps] = decodeAbi(DEAL_V3_VIEWS.teamSlotAgencyOf.ret, data) as [string, bigint];
+  return a.toLowerCase() === NATIVE && bps === 0n ? null : { agency: checksumAddress(a), agencyBps: Number(bps) };
+}
+
+export const refVolumeData = (launchId: bigint, referrer: string): string => bytesToHex(encodeCall(DEAL_V3_VIEWS.refVolume.sig, [launchId, referrer]));
+export const dealEscrowV3OfData = (escrow: string): string => bytesToHex(encodeCall(DEAL_V3_VIEWS.dealEscrowV3Of.sig, [hexToBytes(escrow)]));
+export const decodeRefVolume = (data: string | Uint8Array): bigint => decodeAbi(DEAL_V3_VIEWS.refVolume.ret, data)[0] as bigint;
+
+export interface DealEscrowV3Read {
+  version: number;
+  kinds: number[];
+  proof: number[];
+  proofEnds: bigint[];
+  proofHash: string[];
+  agency: string;
+  agencyBps: number;
+  volAtLock: bigint;
+  volumeNow: bigint;
+}
+export function decodeDealEscrowV3Of(data: string | Uint8Array): DealEscrowV3Read {
+  const v = decodeAbi(DEAL_V3_VIEWS.dealEscrowV3Of.ret, data)[0] as AbiValue[];
+  const nums = (x: AbiValue): number[] => (x as bigint[]).map(Number);
+  return {
+    version: Number(v[0]),
+    kinds: nums(v[1]),
+    proof: nums(v[2]),
+    proofEnds: v[3] as bigint[],
+    proofHash: (v[4] as Uint8Array[]).map((b) => (typeof b === "string" ? b : bytesToHex(b))),
+    agency: checksumAddress(v[5] as string),
+    agencyBps: Number(v[6]),
+    volAtLock: v[7] as bigint,
+    volumeNow: v[8] as bigint,
+  };
+}
+
+export const DEAL_V3_EVENTS = {
+  DealEscrowTermsV3: {
+    sig: "DealEscrowTermsV3(uint256,bytes32,bytes32,uint8[],uint8,address,uint16,uint256)",
+    indexed: ["launchId", "escrow"],
+    names: ["launchId", "escrow", "ref32", "kinds", "proofMask", "agency", "agencyBps", "volAtLock"],
+  },
+  DealEscrowSplit: {
+    sig: "DealEscrowSplit(uint256,bytes32,bytes32,uint8,uint8,address,uint256,address,uint256,address[3],uint256[3],uint256)",
+    indexed: ["launchId", "escrow", "kol"],
+    names: ["launchId", "escrow", "ref32", "step", "kind", "kol", "kolPart", "agency", "agencyPart", "tiers", "refs", "feeRest"],
+  },
+  DealEscrowProofSubmitted: {
+    sig: "DealEscrowProofSubmitted(uint256,bytes32,bytes32,uint8,bytes32,uint8,int64)",
+    indexed: ["launchId", "escrow"],
+    names: ["launchId", "escrow", "ref32", "step", "proofHash", "state", "windowEnds"],
+  },
+  DealEscrowProofObjected: {
+    sig: "DealEscrowProofObjected(uint256,bytes32,bytes32,uint8)",
+    indexed: ["launchId", "escrow"],
+    names: ["launchId", "escrow", "ref32", "step"],
+  },
+} as const;
+export type DealV3EventName = keyof typeof DEAL_V3_EVENTS;
+
+let dealTopics: Map<string, DealV3EventName> | undefined;
+const DEAL_TOPICS = (): Map<string, DealV3EventName> =>
+  (dealTopics ??= new Map((Object.keys(DEAL_V3_EVENTS) as DealV3EventName[]).map((k) => [eventTopic(DEAL_V3_EVENTS[k].sig), k])));
+export const dealV3EventTopic = (name: DealV3EventName): string => eventTopic(DEAL_V3_EVENTS[name].sig);
+
+export function decodeDealV3Log(log: { topics: readonly string[]; data: string }): { name: DealV3EventName; fields: Record<string, AbiValue> } | null {
+  const name = DEAL_TOPICS().get((log.topics[0] ?? "").toLowerCase());
+  if (!name) return null;
+  const ev = DEAL_V3_EVENTS[name];
+  const types = ev.sig.slice(ev.sig.indexOf("(") + 1, -1).split(",");
+  const idx = new Set<string>(ev.indexed);
+  if (log.topics.length !== 1 + idx.size) throw new RangeError(`${name}: ${log.topics.length - 1} indexed topics, want ${idx.size}`);
+  const fields: Record<string, AbiValue> = {};
+  let t = 1;
+  const bodyTypes: string[] = [];
+  const bodyNames: string[] = [];
+  ev.names.forEach((n, i) => {
+    if (idx.has(n)) fields[n] = decodeAbi([types[i]], hexToBytes(log.topics[t++]))[0];
+    else (bodyTypes.push(types[i]), bodyNames.push(n));
+  });
+  decodeAbi(bodyTypes, log.data).forEach((v, i) => (fields[bodyNames[i]] = v));
+  return { name, fields };
 }

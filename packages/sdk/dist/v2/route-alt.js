@@ -28,6 +28,7 @@ function hopForms(trader        , pool        , all                   , programI
   const a = { ...routeTradeAccountsV2(trader, pool, qp, programId), quoteIsLaunch: pool.quoteIsLaunch ?? all.some((x) => coinKey(x.token) === coinKey(pool.quote)), programId };
   return [
     buyInstructionV2({ ...a, amountIn: 1n, minOut: 1n }),
+    buyInstructionV2({ ...a, amountIn: 1n, minOut: 1n, refVolumeBook: true }),
     buyFromBalanceInstructionV2({ ...a, keep: 0n, minOut: 1n }),
     sellInstructionV2({ ...a, tokensIn: 1n, minOut: 1n }),
     sellFromBalanceInstructionV2({ ...a, keep: 0n, minOut: 1n }),

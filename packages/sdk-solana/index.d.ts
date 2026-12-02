@@ -27,6 +27,9 @@ export {
   quote,
   handle,
   burn,
+  scaledUi,
+  stockRefresh,
+  reprice,
   config,
   errors,
   events,
@@ -42,4 +45,6 @@ export {
   v2Types,
   v2Circulating,
   v2Dead,
+  v2OfficeRead,
+  v2OfficeTrade,
 } from "@floorlaunchpad/sdk";

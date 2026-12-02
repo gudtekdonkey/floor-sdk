@@ -1,6 +1,6 @@
 
 
-import { hex } from "../codec.js";
+import { base58Encode, hex } from "../codec.js";
 import { accountDiscriminator } from "../solana/instruction.js";
 import { AccountDecodeError, decodeStruct, encodeStruct, layoutSize } from "../solana/floor/accounts.js";
 
@@ -135,7 +135,7 @@ export const LAUNCH_V2         = [
   ["k_floor_tokens", "u64"],
   ["kpot", "u8"],
 
-  ["pad_og", "bytes:3"],
+  ["k_kept", "bytes:3"],
   ["creator_ref_og_until", "u32[3]"],
 ];
 
@@ -179,6 +179,85 @@ export const DEAD_MARK         = [
   ["counted", "u64"],
 ];
 
+export const DEAL_ESCROW         = [
+  ["version", "u8"],
+  ["bump", "u8"],
+  ["n", "u8"],
+  ["kind", "u8"],
+  ["released", "u8"],
+  ["refunded", "u8"],
+  ["decimals", "u8"],
+  ["pad_fee_bps", "u8"],
+  ["fee_bps", "u16"],
+  ["cancel", "u8"],
+  ["pad_expiry", "bytes:5"],
+  ["expiry", "i64"],
+  ["opened_at", "i64"],
+  ["launch", "pubkey"],
+  ["launcher", "pubkey"],
+  ["kol", "pubkey"],
+  ["asset_mint", "pubkey"],
+  ["asset_token_program", "pubkey"],
+  ["vault", "pubkey"],
+  ["ref32", "bytes:32"],
+  ["targets", "u128l[8]"],
+  ["amounts", "u64[8]"],
+  ["armed_at", "i64[8]"],
+  ["armed_slot", "u64[8]"],
+
+  ["agency", "pubkey"],
+  ["vol_at_lock", "u128l"],
+  ["proof_ends", "i64[8]"],
+  ["proof_hash", "bytes:32[8]"],
+  ["kinds", "u8[8]"],
+  ["proof", "u8[8]"],
+  ["agency_bps", "u16"],
+
+  ["vol_src", "u8"],
+
+  ["pad_size", "bytes:13"],
+];
+
+export const DEAL_ESCROW_SIZE = 976;
+
+export const DEAL_ESCROW_V3_VERSION = 3;
+
+export const REF_VOLUME         = [
+  ["launch", "pubkey"],
+  ["referrer", "pubkey"],
+  ["volume", "u128l"],
+  ["bump", "u8"],
+  ["pad_size", "bytes:15"],
+];
+export const REF_VOLUME_SIZE = 96;
+
+export const SEAT_AGENCY_LAYOUT         = [
+  ["launch", "pubkey"],
+  ["agency", "pubkey"],
+  ["agency_bps", "u16"],
+  ["index", "u8"],
+  ["bump", "u8"],
+  ["pad_size", "bytes:4"],
+];
+export const SEAT_AGENCY_SIZE = 72;
+
+export const REF_VOLUME_ENTRY         = [
+  ["referrer", "pubkey"],
+  ["volume", "u128l"],
+];
+export const REF_VOLUME_BOOK         = [
+  ["launch", "pubkey"],
+  ["len", "u8"],
+  ["bump", "u8"],
+  ["pad_entries", "bytes:14"],
+  ["entries", "bytes:1536"],
+];
+export const REF_VOLUME_BOOK_SIZE = 1584;
+export const REF_VOLUME_BOOK_CAP = 32;
+
+export const VOL_SRC_REF_VOLUME = 0;
+export const VOL_SRC_BOOK = 1;
+
 export const LOTS_MAX = 16;
 export const MEMBERS_MAX = 10;
 
@@ -190,6 +269,10 @@ export const LAYOUTS_V2 = {
   HolderPosition: HOLDER_POSITION,
   HolderBook: HOLDER_BOOK,
   DeadMark: DEAD_MARK,
+  DealEscrow: DEAL_ESCROW,
+  RefVolume: REF_VOLUME,
+  RefVolumeBook: REF_VOLUME_BOOK,
+  SeatAgency: SEAT_AGENCY_LAYOUT,
 }         ;
 
 export function decodeAccountV2(name               , data            )                      {
@@ -221,3 +304,18 @@ export const decodePresetRowV2 = (d            ) => decodeAccountV2("PresetRowV2
 export const decodeHolderPosition = (d            ) => decodeAccountV2("HolderPosition", d);
 export const decodeHolderBook = (d            ) => decodeAccountV2("HolderBook", d);
 export const decodeDeadMark = (d            ) => decodeAccountV2("DeadMark", d);
+
+export const decodeDealEscrow = (d            )                      => decodeAccountV2("DealEscrow", d);
+
+export const decodeRefVolume = (d            )                      => decodeAccountV2("RefVolume", d);
+
+export function refVolumeBookEntries(book                                      )                                         {
+  const out                                         = [];
+  for (let i = 0; i < Math.min(book.len, REF_VOLUME_BOOK_CAP); i++) {
+    const e = book.entries.subarray(48 * i, 48 * i + 48);
+    let v = 0n;
+    for (let j = 47; j >= 32; j--) v = (v << 8n) | BigInt(e[j]);
+    out.push({ referrer: base58Encode(e.subarray(0, 32)), volume: v });
+  }
+  return out;
+}

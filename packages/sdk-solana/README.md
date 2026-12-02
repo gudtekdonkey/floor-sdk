@@ -16,6 +16,6 @@ is in `@floorlaunchpad/sdk`; its README has the guides.
 
 Solana namespaces: `solanaInstruction`, `solanaPda`, `solanaTx`, `solanaAlt`, `solanaFloorProgram`, `solanaFloorAccounts`, `solanaFloorInstructions`, `solanaFloorCreate`, `solanaFloorEvents`, `solanaFloorRegistry`, `solanaFloorMetadata`, `solanaFloorGenesis`, `solanaFloorMint`, `v2Layouts`, `v2Solana`, `v2SolanaSettle`, `v2BurnPreview`, `v2QuoteMint`, `v2Genesis`, `v2Events`, `v2Devbuy`, `v2Claims`, `v2RouteAlt`.
 
-Shared namespaces: `math`, `codec`, `quote`, `handle`, `burn`, `config`, `errors`, `events`, `abi`, `client`, `generated`, `indexerRead`, `indexerStream`, `v2Route`, `v2Tx`, `v2Press`, `v2ReceiptTx`, `v2Types`, `v2Circulating`, `v2Dead`.
+Shared namespaces: `math`, `codec`, `quote`, `handle`, `burn`, `scaledUi`, `stockRefresh`, `reprice`, `config`, `errors`, `events`, `abi`, `client`, `generated`, `indexerRead`, `indexerStream`, `v2Route`, `v2Tx`, `v2Press`, `v2ReceiptTx`, `v2Types`, `v2Circulating`, `v2Dead`, `v2OfficeRead`, `v2OfficeTrade`.
 
 Node 22.18 or newer. No other dependency. Licensed under the Apache License, Version 2.0 (`LICENSE`).

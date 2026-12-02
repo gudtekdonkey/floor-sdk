@@ -16,12 +16,34 @@ export function teamSlotWallets(slot                     )           {
   return (slot?.members ?? []).filter((m) => m.kind === TEAM_SLOT_WALLET && m.state === SLOT_ACTIVE).map((m) => base58Encode(m.key));
 }
 
+export function ownProofOf(tradeLogIndex        , proofs                        )                     {
+  let own                     = null;
+  for (const p of proofs) if (p.logIndex > tradeLogIndex && (own === null || p.logIndex < own.logIndex)) own = p;
+  return own;
+}
+
+export function routedPerson(
+  t                                                                            ,
+  own                    ,
+  same                                    = (a, b) => a === b,
+)         {
+  if (own === null) return t.trader;
+  if (own.name !== "Zapped" && own.launch !== t.launch) {
+    if (t.recipient !== undefined && same(t.recipient, own.emitter) && same(t.trader, own.sender) && !same(t.trader, own.emitter)) return own.emitter;
+    return t.trader;
+  }
+  if (!same(own.emitter, t.trader)) return t.trader;
+  if (t.isBuy && own.name !== "Sold" && t.recipient !== undefined && same(t.recipient, own.to) && same(own.sender, own.to)) return own.sender;
+  if (!t.isBuy && own.name === "Sold" && t.recipient !== undefined && same(t.recipient, t.trader)) return own.sender;
+  return t.trader;
+}
+
 export const impactBps = (before        , after        )         => (before === 0n ? 0n : ((after - before) * 10_000n) / before);
 
-export function devBuyFromTrade(t              , team         , ctx                                                                = {})                {
+export function devBuyFromTrade(t              , team         , ctx                                                                                                                                    = {})                {
   if (!t.isBuy) return null;
 
-  const person = ctx.buyer ?? t.trader;
+  const person = ctx.buyer ?? (ctx.own === undefined ? t.trader : routedPerson(t, ctx.own, ctx.same));
   let role                    = null;
   if (t.kind === TRADE_KIND_TEAM_BUY || ctx.teamBuy) role = "team_buy";
   else if (t.kind === TRADE_KIND_TEAM_SHARE_BUY || ctx.teamShareBuy) role = "team_share_buy";
@@ -42,9 +64,12 @@ export function memberSoldFromTrade(
   t                                                                                                                   ,
   seats                     ,
   same                                    = (a, b) => a === b,
+  own                     ,
 )                    {
   if (t.isBuy) return null;
-  for (const who of t.recipient === undefined ? [t.trader] : [t.trader, t.recipient]) {
+
+  const seller = own === undefined ? t.trader : routedPerson({ ...t, isBuy: false }, own, same);
+  for (const who of t.recipient === undefined ? [seller] : [seller, t.recipient]) {
     const held = seats.filter((s) => same(s.wallet, who));
     if (held.length === 0) continue;
     const seat = held.reduce((lo, s) => (s.place < lo.place ? s : lo));

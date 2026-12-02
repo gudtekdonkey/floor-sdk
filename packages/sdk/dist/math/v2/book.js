@@ -31,6 +31,9 @@ export const KIND_TAIL = 5;
 
                                                            
 
+                                          
+                                                  
+
                                                
 
                                                        
@@ -200,19 +203,31 @@ export const ckMoney = (b      )         => sum(b.bandMoney, b.nBands) - sum(b.b
 
 export const ckHeld = (b      )         => sum(b.bandTokens, b.nBands) + b.ckFloorTokens;
 
+export const kKeptOf = (b      )         => b.kKept ?? 0;
+
+export const isK = (b      , j        )          => j >= b.nC || (j < 32 && ((kKeptOf(b) >>> j) & 1) === 1);
+
 export const kSeg = (b      )                => (b.kpot && b.nBands === b.nC + 1 ? b.nC : null);
 
-export const cMoney = (b      )         => sum(b.bandMoney, b.nC) - sum(b.bandF, b.nC) + (b.ckAtF - b.kAtF);
+export const cMoney = (b      )         => {
+  let t = b.ckAtF - b.kAtF;
+  for (let i = 0; i < b.nC; i++) if (!isK(b, i)) t += b.bandMoney[i] - b.bandF[i];
+  return t;
+};
 
 export const kMoney = (b      )         => ckMoney(b) - cMoney(b);
 
-export const cHeld = (b      )         => sum(b.bandTokens, b.nC) + (b.ckFloorTokens - b.kFloorTokens);
+export const cHeld = (b      )         => {
+  let t = b.ckFloorTokens - b.kFloorTokens;
+  for (let i = 0; i < b.nC; i++) if (!isK(b, i)) t += b.bandTokens[i];
+  return t;
+};
 
 export const kHeld = (b      )         => ckHeld(b) - cHeld(b);
 
 export function kHolds(b      )          {
-  const k = kSeg(b);
-  return k !== null && (b.bandTokens[k] > 0n || b.bandFClaim[k] > 0n);
+  for (let i = 0; i < b.nBands; i++) if (isK(b, i) && (b.bandTokens[i] > 0n || b.bandFClaim[i] > 0n)) return true;
+  return false;
 }
 
 const bidMoneySum = (b      )         => b.floor + sum(b.bandMoney, b.nBands);
@@ -280,6 +295,8 @@ export function checkBook(b      )       {
   if (b.ckAtF > b.floor || b.ckFloorTokens > b.floorTokens) fail("Overflow");
   if (b.kAtF > b.ckAtF || b.kFloorTokens > b.ckFloorTokens) fail("Overflow");
   if (b.kpot && b.nBands > b.nC + 1) fail("SqrtRange");
+  if (kKeptOf(b) !== 0 && (!b.kpot || kKeptOf(b) >>> b.nC !== 0)) fail("SqrtRange");
+  for (let i = 0; i < b.nC; i++) if ((kKeptOf(b) >>> i) & 1 && (b.bandMoney[i] !== 0n || b.bandF[i] !== 0n)) fail("SqrtRange");
 }
 
 function flatUp(b      )                  {
@@ -606,8 +623,8 @@ export function walkDownAcc(b      , tokens        , acc        , u       = new 
       b.bandFClaim[j] = u128(b.bandFClaim[j] + dF);
       b.bandMoney[j] -= q;
       b.bandTokens[j] = u64(b.bandTokens[j] + dx);
-      if (j < b.nC) w.fromC += q;
-      else w.fromK += q;
+      if (isK(b, j)) w.fromK += q;
+      else w.fromC += q;
       b.sqrtP = p2;
       rem -= dx;
       w.tokens += dx; w.money += q;
@@ -617,7 +634,7 @@ export function walkDownAcc(b      , tokens        , acc        , u       = new 
         b.floor = u128(b.floor + b.bandMoney[j]);
         b.ckAtF = u128(b.ckAtF + b.bandMoney[j] - b.bandF[j]);
 
-        if (kSeg(b) === j) b.kAtF = u128(b.kAtF + b.bandMoney[j] - b.bandF[j]);
+        if (b.kpot && isK(b, j)) b.kAtF = u128(b.kAtF + b.bandMoney[j] - b.bandF[j]);
         b.bandMoney[j] = 0n;
         b.bandF[j] = 0n;
       }

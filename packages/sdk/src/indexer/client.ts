@@ -4,7 +4,7 @@ import { decode } from "./decode.ts";
 import { INDEXER_CONTRACT, clampLimit, pageAsked, routeLimit } from "./contract.ts";
 import type { RouteBody, RouteName } from "./contract.ts";
 import { indexerPath, query } from "./paths.ts";
-import type { CandlesManyQuery, CandlesQuery, FloorStepsQuery, PositionTotalsQuery, RaiseSeriesQuery, LaunchListsQuery, LaunchSearchQuery, LaunchesQuery, Page, PeopleQuery, StreamQuery, TradesQuery, WalletPage, WalletTradesQuery } from "./paths.ts";
+import type { CandlesManyQuery, CandlesQuery, FloorStepsQuery, LaunchTiesQuery, PositionTotalsQuery, RaiseSeriesQuery, LaunchListsQuery, LaunchSearchQuery, LaunchesQuery, Page, PeopleQuery, ReferralLaunchesQuery, StreamQuery, TradesQuery, WalletPage, WalletTradesQuery, HeldQuery, McapQuery } from "./paths.ts";
 import { IndexerError } from "./read.ts";
 import type { Get } from "./read.ts";
 import type { TraderWindow } from "./bodies.ts";
@@ -36,13 +36,17 @@ export interface RouteArgs {
   quoteChain: L;
   devTrades: L & { limit?: number };
   burns: L & Page & { wallet?: string };
+  deals: L;
   launchLocks: L;
   marks: L & Page;
   price: L;
   raiseSeries: L & RaiseSeriesQuery;
   floorSteps: L & FloorStepsQuery;
   launchTraded: L & { wallets: readonly string[] };
+  launchTies: L & LaunchTiesQuery;
   highs: L & { atLeast?: bigint | string; limit?: number };
+  mcap: L & McapQuery;
+  held: L & HeldQuery;
   candles: CandlesQuery;
   candlesMany: CandlesManyQuery;
   candleBundle: L & { intervals?: readonly string[]; limit?: number };
@@ -55,9 +59,12 @@ export interface RouteArgs {
   walletLocks: W & WalletPage;
   claimHistory: W & WalletPage;
   firsts: W;
+  walletStats: W;
+  cobuys: W & { limit?: number };
   firstsMany: { wallets: readonly string[] };
   claimView: W & WalletPage;
   people: W & PeopleQuery;
+  referralLaunches: W & ReferralLaunchesQuery;
   roles: W & WalletPage;
   handlePlaces: { handle: string } & WalletPage;
   traderBoard: { window?: TraderWindow; limit?: number } | void;
@@ -103,13 +110,17 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   quoteChain: (a) => indexerPath.quoteChain(a.launch),
   devTrades: ({ launch, ...q }) => indexerPath.devTrades(launch, q),
   burns: ({ launch, ...q }) => indexerPath.burns(launch, q),
+  deals: (a) => indexerPath.deals(a.launch),
   launchLocks: (a) => indexerPath.launchLocks(a.launch),
   marks: ({ launch, ...q }) => indexerPath.marks(launch, q),
   price: (a) => indexerPath.price(a.launch),
   raiseSeries: ({ launch, ...q }) => indexerPath.raiseSeries(launch, q),
   floorSteps: ({ launch, ...q }) => indexerPath.floorSteps(launch, q),
   launchTraded: (a) => indexerPath.launchTraded(a.launch, a.wallets),
+  launchTies: ({ launch, ...q }) => indexerPath.launchTies(launch, q),
   highs: ({ launch, ...q }) => indexerPath.highs(launch, q),
+  mcap: ({ launch, ...q }) => indexerPath.mcap(launch, q),
+  held: ({ launch, ...q }) => indexerPath.held(launch, q),
   candles: (a) => indexerPath.candles(a),
   candlesMany: (a) => indexerPath.candlesMany(a),
   candleBundle: ({ launch, ...q }) => indexerPath.candleBundle(launch, q),
@@ -122,9 +133,12 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   walletLocks: ({ wallet, ...q }) => indexerPath.walletLocks(wallet, q),
   claimHistory: ({ wallet, ...q }) => indexerPath.claimHistory(wallet, q),
   firsts: (a) => indexerPath.firsts(a.wallet),
+  walletStats: (a) => indexerPath.walletStats(a.wallet),
+  cobuys: ({ wallet, ...q }) => indexerPath.cobuys(wallet, q),
   firstsMany: (a) => indexerPath.firstsMany(a.wallets),
   claimView: ({ wallet, ...q }) => indexerPath.claimView(wallet, q),
   people: ({ wallet, ...q }) => indexerPath.people(wallet, q),
+  referralLaunches: ({ wallet, ...q }) => indexerPath.referralLaunches(wallet, q),
   roles: ({ wallet, ...q }) => indexerPath.roles(wallet, q),
   handlePlaces: ({ handle, ...q }) => indexerPath.handlePlaces(handle, q),
   traderBoard: (a) => indexerPath.traderBoard(a ?? {}),
@@ -144,7 +158,7 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   health: () => "/health",
 };
 
-export const DRAIN_NAMES = ["trades", "launchClaims", "memberSold", "burns", "walletTrades", "launches", "search", "marks", "inbox", "positions", "walletLocks", "claimHistory", "people", "roles", "tokenHolders", "tonActivity", "cgHistoricalTrades", "floorRouted", "devBuys", "claimView", "handlePlaces", "positionTotals"] as const;
+export const DRAIN_NAMES = ["trades", "launchClaims", "memberSold", "burns", "walletTrades", "launches", "search", "marks", "inbox", "positions", "walletLocks", "claimHistory", "people", "roles", "tokenHolders", "tonActivity", "cgHistoricalTrades", "floorRouted", "devBuys", "claimView", "handlePlaces", "positionTotals", "referralLaunches", "mcap", "held"] as const;
 export type DrainName = (typeof DRAIN_NAMES)[number];
 
 export type ReadName = Exclude<RouteName, "stream">;

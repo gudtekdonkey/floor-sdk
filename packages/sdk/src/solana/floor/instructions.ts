@@ -31,6 +31,11 @@ export function initializeConfigInstruction(p: { upgradeAuthority: string; confi
 export function transferAuthorityInstruction(p: { authority: string; config: string; newAuthority: string } & Ctx): Instruction {
   return ix("transfer_authority", [RS(p.authority), W(p.config)], (w) => w.pubkey(p.newAuthority), p);
 }
+
+export function relayBookInstruction(p: { payer: string; launch: string } & Ctx): Instruction {
+
+  return { programAddress: pid(p), accounts: [RS(p.payer), W(p.launch)], data: new Writer().bytes(instructionDiscriminator("relay_book")).done() };
+}
 export function acceptAuthorityInstruction(p: { signer: string; config: string } & Ctx): Instruction {
   return ix("accept_authority", [RS(p.signer), W(p.config)], none, p);
 }
@@ -195,6 +200,17 @@ export const TEAM_SLOT_WALLET = 0;
 export const TEAM_SLOT_PENDING_HANDLE = 1;
 export function teamSlotAddInstruction(p: TeamSlotPayment & { key: string; kind: number; amount: bigint; payNow: boolean } & Ctx): Instruction {
   return ix("team_slot_add", slotPay(p), (w) => w.pubkey(p.key).u8(p.kind).u64(p.amount).bool(p.payNow), p);
+}
+
+export function teamSlotAddDealInstruction(p: { creator: string; launch: string; teamSlot: string; config: string; key: string; kind: number; amount: bigint; dealFeeBps: number; rest?: AccountMeta[] } & Ctx): Instruction {
+  if (!Number.isInteger(p.dealFeeBps) || p.dealFeeBps < 0 || p.dealFeeBps > 0xffff) throw new RangeError("team_slot_add_deal: deal_fee_bps is a u16");
+  const i = ix("team_slot_add_deal", [RS(p.creator), W(p.launch), W(p.teamSlot), R(p.config)], (w) => w.pubkey(p.key).u8(p.kind).u64(p.amount).u16(p.dealFeeBps), p);
+  return withRest(i, p.rest ?? []);
+}
+
+export function setDealFeeCapInstruction(p: { authority: string; config: string; capBps: number } & Ctx): Instruction {
+  if (!Number.isInteger(p.capBps) || p.capBps < 0 || p.capBps > 5000) throw new RangeError("set_deal_fee_cap: cap_bps in 0..=5000");
+  return ix("set_deal_fee_cap", [RS(p.authority), W(p.config)], (w) => w.u16(p.capBps), p);
 }
 
 export function bindHandleInstruction(p: { referralAuthority: string; config: string; launch: string; teamSlot: string; index: number; handle: Uint8Array; wallet: string } & Ctx): Instruction {

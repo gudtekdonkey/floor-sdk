@@ -6,7 +6,7 @@ import { R, RS, W, WS, instructionDiscriminator } from "../solana/instruction.js
 
 import { ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, WSOL_MINT, associatedTokenAddress, findProgramAddress } from "../solana/pda.js";
 
-import { FLOOR_AMM_ERRORS, FLOOR_AMM_PROGRAM_ID, INSTRUCTIONS_SYSVAR_ID, METADATA_PROGRAM_ID, configPda, floorEventAuthorityPda, genesisConvertBandPda, genesisRaisePda, launchPda, teamSlotPda, traderLinkPda, traderRefPda, unwrapPda } from "../solana/floor/program.js";
+import { FLOOR_AMM_ERRORS, FLOOR_AMM_PROGRAM_ID, INSTRUCTIONS_SYSVAR_ID, METADATA_PROGRAM_ID, configPda, floorEventAuthorityPda, genesisConvertBandPda, genesisRaisePda, launchPda, refOwedPda, teamSlotPda, traderLinkPda, traderRefPda, unwrapPda } from "../solana/floor/program.js";
 import { Writer } from "../solana/floor/borsh.js";
 import { CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_EXTRA, CLAIM_KNOWN_WIDE, CLAIM_TEAM_BUY, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_SHARE_BOUGHT, MAX_NAME_LEN, MAX_SYMBOL_LEN, createMintAccounts, withdrawPlatformManyInstruction } from "../solana/floor/instructions.js";
 
@@ -14,6 +14,7 @@ import { MEMBERS_MAX, ROW_LEN } from "./layouts.js";
 import { freshRegistryPrice } from "../registryPrice.js";
 
 import { CLAIM_BITS, CLAIM_KNOWN_MASKS, PROGRAM_IDS } from "../generated/index.js";
+import { DEAL_ESCROW_STEPS_MAX, STEP_VOLUME } from "../math/v2/escrow.js";
 
 export const FLOOR_HOOK_PROGRAM_ID         = PROGRAM_IDS.floorHook;
 
@@ -34,7 +35,14 @@ export const extraAccountMetasPda = (baseMint        , hook = FLOOR_HOOK_PROGRAM
 
 const V2_ERROR_NAMES = [
   "NothingToSettle", "HolderPositionExists", "HolderPositionNotEmpty", "HolderBookMismatch", "DeadAccountNotDead",
-  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull",
+  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull", "DealFeeOverCap", "DealFeeFixed",
+  "DealEscrowSteps", "DealEscrowExpiry", "DealEscrowTarget", "DealEscrowNotArmed", "DealEscrowTooSoon", "DealEscrowDone", "DealEscrowExpired", "DealEscrowNotExpired", "DealEscrowFunding", "DealEscrowNotParty",
+
+  "DealEscrowAgency", "DealEscrowProofNotRequired", "DealEscrowProofState", "DealEscrowWindowClosed", "DealEscrowNoObjectionLeft", "DealEscrowNotProven", "DealEscrowVersion",
+
+  "RefVolumeBookFull",
+
+  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge",
 ]         ;
 
 export const V2_ERROR_BASE = FLOOR_AMM_ERRORS.BurnTooLarge + 1;
@@ -108,6 +116,176 @@ export function creditBackingInstructionV2(p                                    
   return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: p.quoteMint, srcOwner: p.donor, dstOwner: p.launch, programId: p.programId, hookProgramId: p.hookProgramId })] };
 }
 
+export function creditPlatformInstruction(p                                                                                                                                                                                                             )              {
+  if (p.amount <= 0n) throw new RangeError("credit_platform: the amount must be > 0 (NothingToDo)");
+  const memo = p.memo ?? new Uint8Array(32);
+  if (memo.length !== 32) throw new RangeError("credit_platform: the memo is 32 bytes");
+  const base = ix("credit_platform", [RS(p.payer), W(p.launch), R(p.baseMint), R(p.quoteMint), W(p.payerQuote), W(p.quoteVault), R(p.quoteTokenProgram)], (w) => w.u64(p.amount).bytes(memo), p);
+  if (!p.quoteIsLaunch) return base;
+  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: p.quoteMint, srcOwner: p.payer, dstOwner: p.launch, programId: p.programId, hookProgramId: p.hookProgramId })] };
+}
+
+export const ESCROW_KIND_QUOTE = 0;
+
+export const ESCROW_KIND_TOKEN = 1;
+
+export function dealEscrowPda(launch        , kol        , ref32            , programId = FLOOR_AMM_PROGRAM_ID)      {
+  if (ref32.length !== 32) throw new RangeError("deal_escrow: ref32 is 32 bytes");
+  return findProgramAddress(["deal_escrow", k(launch), k(kol), ref32], programId);
+}
+
+const i64le = (w        , v        )         => {
+  if (v < -(1n << 63n) || v >= 1n << 63n) throw new RangeError("an i64 out of range");
+  return w.uint(BigInt.asUintN(64, v), 8);
+};
+
+function escrowAsset(p                                                                                    )                                       {
+  if (p.kind === ESCROW_KIND_TOKEN) return [p.baseMint, TOKEN_2022_PROGRAM_ID];
+  if (p.kind !== ESCROW_KIND_QUOTE) throw new RangeError("deal_escrow: kind is 0 (quote) or 1 (the launch's token)");
+  if (!p.quoteMint || !p.quoteTokenProgram) throw new RangeError("deal_escrow: a quote escrow names quoteMint and quoteTokenProgram");
+  return [p.quoteMint, p.quoteTokenProgram];
+}
+
+export function dealEscrowOpenInstruction(p                                                                                                                                                                                                                           )              {
+  const n = p.targets.length;
+  if (n < 1 || n > DEAL_ESCROW_STEPS_MAX || p.amounts.length !== n) throw new RangeError(`deal_escrow_open: 1..=${DEAL_ESCROW_STEPS_MAX} steps, one amount each (DealEscrowSteps)`);
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const accounts = [WS(p.launcher), R(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID)];
+  const base = ix("deal_escrow_open", accounts, (w) => {
+    w.pubkey(p.kol).bytes(p.ref32).u8(p.kind);
+    for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u128(i < n ? p.targets[i] : 0n);
+    for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u64(i < n ? p.amounts[i] : 0n);
+    return i64le(w.u8(n), p.expiry);
+  }, p);
+  if (!p.hooked) return base;
+  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: mint, srcOwner: p.launcher, dstOwner: escrow, programId: p.programId, hookProgramId: p.hookProgramId })] };
+}
+
+export function dealEscrowArmInstruction(p                                                                          )              {
+  if (!Number.isInteger(p.step) || p.step < 0 || p.step >= DEAL_ESCROW_STEPS_MAX) throw new RangeError("deal_escrow_arm: step in 0..8");
+  return ix("deal_escrow_arm", [R(p.launch), R(p.baseMint), W(p.escrow)], (w) => w.u8(p.step), p);
+}
+
+export function dealEscrowReleaseInstruction(p                                                                                                                                                                                                                                    )              {
+  if (!Number.isInteger(p.step) || p.step < 0 || p.step >= DEAL_ESCROW_STEPS_MAX) throw new RangeError("deal_escrow_release: step in 0..8");
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const isToken = p.kind === ESCROW_KIND_TOKEN;
+  const feeOwner = isToken ? p.treasury : p.launch;
+  const feeDest = p.feeDest ?? (isToken ? associatedTokenAddress(p.treasury, mint, tp) : p.quoteVault ?? associatedTokenAddress(p.launch, mint, tp));
+  const accounts = [WS(p.caller), R(p.config ?? configPda(pid(p))[0]), W(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(p.kol), W(p.kolAsset ?? associatedTokenAddress(p.kol, mint, tp)), W(feeDest), R(p.treasury), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID)];
+  const base = ix("deal_escrow_release", accounts, (w) => w.u8(p.step), p);
+  if (!p.hooked) return base;
+  const h = (dst        ) => hookAccountsFor({ baseMint: mint, srcOwner: escrow, dstOwner: dst, programId: p.programId, hookProgramId: p.hookProgramId });
+  return { ...base, accounts: [...base.accounts, ...h(p.kol), ...h(feeOwner)] };
+}
+
+export function dealEscrowRefundInstruction(p                                                                                                                                                                   )              {
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const accounts = [WS(p.caller), W(escrow), R(mint), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(p.launcher), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID)];
+  const base = ix("deal_escrow_refund", accounts, (w) => w, p);
+  if (!p.hooked) return base;
+  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: mint, srcOwner: escrow, dstOwner: p.launcher, programId: p.programId, hookProgramId: p.hookProgramId })] };
+}
+
+export function dealEscrowCancelInstruction(p                                                                                                                                                                  )              {
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const accounts = [WS(p.party), W(escrow), R(mint), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(p.launcher), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID)];
+  const base = ix("deal_escrow_cancel", accounts, (w) => w, p);
+  if (!p.hooked) return base;
+  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: mint, srcOwner: escrow, dstOwner: p.launcher, programId: p.programId, hookProgramId: p.hookProgramId })] };
+}
+
+export function refVolumePda(launch        , referrer        , programId = FLOOR_AMM_PROGRAM_ID)      {
+  return findProgramAddress(["ref_volume", k(launch), k(referrer)], programId);
+}
+
+export function refVolumeBookPda(launch        , programId = FLOOR_AMM_PROGRAM_ID)      {
+  return findProgramAddress(["ref_volume_book", k(launch)], programId);
+}
+
+const stepArg = (step        , what        )         => {
+  if (!Number.isInteger(step) || step < 0 || step >= DEAL_ESCROW_STEPS_MAX) throw new RangeError(`${what}: step in 0..8`);
+  return step;
+};
+
+export function openRefVolumeInstruction(p                                                                             )              {
+  return ix("open_ref_volume", [WS(p.payer), R(p.launch), R(p.baseMint), W(refVolumePda(p.launch, p.referrer, pid(p))[0]), R(SYSTEM_PROGRAM_ID)], (w) => w.pubkey(p.referrer), p);
+}
+
+export function dealEscrowOpenV3Instruction(p                                                                                                                                                                                                                                                                                                                                                )              {
+  const n = p.targets.length;
+  if (n < 1 || n > DEAL_ESCROW_STEPS_MAX || p.amounts.length !== n || p.stepKinds.length !== n) throw new RangeError(`deal_escrow_open_v3: 1..=${DEAL_ESCROW_STEPS_MAX} steps, one amount and one kind each (DealEscrowSteps)`);
+  const mask = p.proofMask ?? 0;
+  if (!Number.isInteger(mask) || mask < 0 || mask >> n !== 0) throw new RangeError("deal_escrow_open_v3: proofMask bits only below n (DealEscrowSteps)");
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const wantsVolume = p.refVolume ?? (p.stepKinds.includes(STEP_VOLUME) ? "book" : false);
+  const rv = wantsVolume === "book" ? refVolumeBookPda(p.launch, pid(p))[0] : typeof wantsVolume === "string" ? wantsVolume : wantsVolume ? refVolumePda(p.launch, p.kol, pid(p))[0] : null;
+  const accounts = [WS(p.launcher), R(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID), opt(rv, p, W)];
+  const base = ix("deal_escrow_open_v3", accounts, (w) => {
+    w.pubkey(p.kol).bytes(p.ref32).u8(p.kind);
+    for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u128(i < n ? p.targets[i] : 0n);
+    for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u64(i < n ? p.amounts[i] : 0n);
+    i64le(w.u8(n), p.expiry);
+    for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u8(i < n ? p.stepKinds[i] : 0);
+    return w.u8(mask).pubkey(p.agency ?? SYSTEM_PROGRAM_ID).u16(p.agencyBps ?? 0);
+  }, p);
+  if (!p.hooked) return base;
+  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: mint, srcOwner: p.launcher, dstOwner: escrow, programId: p.programId, hookProgramId: p.hookProgramId })] };
+}
+
+const volumeCounter = (rv                              , launch        , kol                    , p     )                     => {
+  if (rv === undefined || rv === false) return undefined;
+  if (rv === "book") return refVolumeBookPda(launch, pid(p))[0];
+  if (rv === true) {
+    if (!kol) throw new RangeError("refVolume: true derives PDA(launch, kol): name the kol");
+    return refVolumePda(launch, kol, pid(p))[0];
+  }
+  return rv;
+};
+
+export function dealEscrowArmV3Instruction(p                                                                                                                      )              {
+  const step = stepArg(p.step, "deal_escrow_arm_v3");
+  return ix("deal_escrow_arm_v3", [R(p.launch), R(p.baseMint), W(p.escrow), opt(volumeCounter(p.refVolume, p.launch, p.kol, p), p, R)], (w) => w.u8(step), p);
+}
+
+export function dealEscrowReleaseV3Instruction(p                                                                                                                                                                                                                                                                                                                                       )              {
+  const step = stepArg(p.step, "deal_escrow_release_v3");
+  const [mint, tp] = escrowAsset(p);
+  const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
+  const isToken = p.kind === ESCROW_KIND_TOKEN;
+  const feeOwner = isToken ? p.treasury : p.launch;
+  const feeDest = p.feeDest ?? (isToken ? associatedTokenAddress(p.treasury, mint, tp) : p.quoteVault ?? associatedTokenAddress(p.launch, mint, tp));
+  const agencyAsset = p.agency ? (p.agencyAsset ?? associatedTokenAddress(p.agency, mint, tp)) : null;
+  const accounts = [WS(p.caller), R(p.config ?? configPda(pid(p))[0]), W(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(p.kol), W(p.kolAsset ?? associatedTokenAddress(p.kol, mint, tp)), W(feeDest), R(p.treasury), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID),
+    opt(p.agency, p, R), opt(agencyAsset, p, W), opt(volumeCounter(p.refVolume, p.launch, p.kol, p), p, R), R(traderLinkPda(p.kol, pid(p))[0])];
+  const base = ix("deal_escrow_release_v3", accounts, (w) => w.u8(step), p);
+  const tiers = p.kolTiers ?? [];
+  if (tiers.length > 3) throw new RangeError("deal_escrow_release_v3: at most 3 tiers");
+  const h = (dst        ) => hookAccountsFor({ baseMint: mint, srcOwner: escrow, dstOwner: dst, programId: p.programId, hookProgramId: p.hookProgramId });
+  const groups                = p.hooked ? [...h(p.kol), ...h(feeOwner), ...(p.agency ? h(p.agency) : [])] : [];
+  for (const t of tiers) {
+    const owed = refOwedPda(t, mint, pid(p))[0];
+    groups.push(W(owed), W(associatedTokenAddress(owed, mint, tp)), ...(p.hooked ? h(owed) : []));
+  }
+  return { ...base, accounts: [...base.accounts, ...groups] };
+}
+
+export function dealEscrowSubmitProofInstruction(p                                                                            )              {
+  const step = stepArg(p.step, "deal_escrow_submit_proof");
+  if (p.proofHash.length !== 32) throw new RangeError("deal_escrow_submit_proof: the proof hash is 32 bytes");
+  return ix("deal_escrow_submit_proof", [RS(p.kol), W(p.escrow)], (w) => w.u8(step).bytes(p.proofHash), p);
+}
+
+export function dealEscrowObjectInstruction(p                                                          )              {
+  const step = stepArg(p.step, "deal_escrow_object");
+  return ix("deal_escrow_object", [RS(p.launcher), W(p.escrow)], (w) => w.u8(step), p);
+}
+
 export const SYNC_DEAD_MAX_PAIRS = 8;
 
 export function syncDeadInstruction(p                                                                                                 )              {
@@ -177,18 +355,19 @@ export function presetV2Instructions(p                                          
 
                                                    
 
-export function teamShareBuyInstructionV2(p                                                           )              {
+export function teamShareBuyInstructionV2(p                                                                                        )              {
   if (!p.traderRef !== !p.escrow) throw new RangeError("team_share_buy: traderRef and escrow go together");
   const referred = Boolean(p.traderRef);
   if (referred && !p.quoteTokenProgram) throw new RangeError("team_share_buy: a referred buyback needs quoteTokenProgram");
   const base = ix(
     "team_share_buy",
 
-    [WS(p.member), W(p.launch), R(p.baseMint), R(p.quoteMint), W(p.tokenVault), referred ? W(p.quoteVault) : R(p.quoteVault), R(p.teamSlot ?? teamSlotPda(p.launch, pid(p))[0]), W(p.memberBase), R(TOKEN_2022_PROGRAM_ID)],
+    [WS(p.member), W(p.launch), R(p.baseMint), R(p.quoteMint), W(p.tokenVault), referred || p.seatAgency ? W(p.quoteVault) : R(p.quoteVault), R(p.teamSlot ?? teamSlotPda(p.launch, pid(p))[0]), W(p.memberBase), R(TOKEN_2022_PROGRAM_ID)],
     (w) => w.u64(p.amountIn).u64(minOut(p.minOut, "minOut")),
     p,
   );
   const accounts = [...base.accounts, ...hookAccountsFor({ baseMint: p.baseMint, srcOwner: p.launch, dstOwner: p.member, programId: p.programId, hookProgramId: p.hookProgramId })];
+  if (p.seatAgency) accounts.push(...shareBuyAgencyBlock(p.launch, p.quoteMint, p.seatAgency, p));
   if (!referred) return { ...base, accounts };
   accounts.push(W(p.traderRef ), W(p.escrow ), R(p.quoteTokenProgram ));
   if (p.quoteIsLaunch) {
@@ -196,6 +375,12 @@ export function teamShareBuyInstructionV2(p                                     
     accounts.push(W(holderPositionPda(launchPda(p.quoteMint, pid(p))[0], p.traderRef , hid(p))[0]));
   }
   return { ...base, accounts };
+}
+
+export function shareBuyAgencyBlock(launch        , quoteMint        , a                , p      = {})                {
+  const b = [R(seatAgencyPda(launch, a.index, pid(p))[0]), R(a.agency), W(associatedTokenAddress(a.agency, quoteMint, a.quoteTokenProgram)), R(a.quoteTokenProgram)];
+  if (a.quoteIsLaunch) b.push(...hookAccountsFor({ baseMint: quoteMint, srcOwner: launch, dstOwner: a.agency, programId: p.programId, hookProgramId: p.hookProgramId }));
+  return b;
 }
 
 const REM_HOOK_AT = 5;
@@ -234,13 +419,19 @@ function remMetas(a                 , isBuy         , c      )                {
   return [...q, W(holderPositionPda(launchPda(a.quoteMint, pid(c))[0], a.traderRef, hid(c))[0])];
 }
 
+const remWithVolume = (a                 , isBuy         , c      )                => {
+  if (!isBuy) return remMetas(a, isBuy, c);
+  const book = a.refVolumeBook === true ? refVolumeBookPda(a.launch, pid(c))[0] : a.refVolumeBook || null;
+  return [...remMetas(a, isBuy, c), ...(a.refVolume ? [W(a.refVolume)] : []), ...(book ? [W(book)] : [])];
+};
+
 const minOut = (v        , what        )         => {
   if (v <= 0n) throw new RangeError(`${what} must be > 0 (the NO_MINIMUM rule)`);
   return v;
 };
 function trade(name        , a                       , isBuy         , x        , m        , what        )              {
   const base = ix(name, tradeMetas(a, a), (w) => w.u64(x).u64(minOut(m, what)), a);
-  return { ...base, accounts: [...base.accounts, ...remMetas(a, isBuy, a)] };
+  return { ...base, accounts: [...base.accounts, ...remWithVolume(a, isBuy, a)] };
 }
 
 export const buyInstructionV2 = (p           )              => trade("buy", p, true, p.amountIn, p.minOut, "minOut");
@@ -389,7 +580,35 @@ export function claimInstructionV2(p
     if ((p.types & CLAIM_TRADER_REF) !== 0 && p.refOwed) payers.push(p.refOwed);
     rest.push(...quoteHookBlock(p.quoteMint, p.wallet, payers, p));
   }
+
+  if ((p.types & CLAIM_TEAM_SLOT) !== 0) {
+    for (const l of p.launches) if (l.seatAgency && l.teamSlot) rest.push(...seatAgencyBlock(l.launch, l.seatAgency.index, l.seatAgency.agency, p.quoteMint, p.quoteTokenProgram, !!p.quoteIsLaunch, p));
+  }
   return { ...base, accounts: [...base.accounts, ...rest] };
+}
+
+export function seatAgencyPda(launch        , index        , programId = FLOOR_AMM_PROGRAM_ID)      {
+  if (!Number.isInteger(index) || index < 0 || index >= MEMBERS_MAX) throw new RangeError(`seat index in 0..${MEMBERS_MAX}`);
+  return findProgramAddress(["seat_agency", k(launch), Uint8Array.of(index)], programId);
+}
+
+export function seatAgencyBlock(launch        , index        , agency        , quoteMint        , quoteTokenProgram        , quoteIsLaunch         , p      = {})                {
+  const b = [R(seatAgencyPda(launch, index, pid(p))[0]), R(agency), W(associatedTokenAddress(agency, quoteMint, quoteTokenProgram))];
+  if (quoteIsLaunch) b.push(W(holderPositionPda(launchPda(quoteMint, pid(p))[0], agency, hid(p))[0]));
+  return b;
+}
+
+export const SEAT_AGENCY_BPS_MAX = 3_000;
+
+export function teamSlotAddDealV3Instruction(p                                                                                                                                                                                                                                            )              {
+  if (!Number.isInteger(p.dealFeeBps) || p.dealFeeBps < 0 || p.dealFeeBps > 0xffff) throw new RangeError("team_slot_add_deal_v3: deal_fee_bps is a u16");
+  const agency = p.agency ?? SYSTEM_PROGRAM_ID;
+  if (!Number.isInteger(p.agencyBps) || p.agencyBps < 0 || p.agencyBps > SEAT_AGENCY_BPS_MAX || (agency !== SYSTEM_PROGRAM_ID) !== p.agencyBps > 0) throw new RangeError("team_slot_add_deal_v3: an agency needs 1..=3000 bps, none needs 0 (DealEscrowAgency)");
+  if (p.amount <= 0n) throw new RangeError("team_slot_add_deal_v3: amount > 0 (NothingToDo)");
+  const g = pid(p);
+  const accounts = [WS(p.creator), W(p.launch), W(p.teamSlot ?? teamSlotPda(p.launch, g)[0]), R(p.config ?? configPda(g)[0]), W(p.seatAgency ?? seatAgencyPda(p.launch, p.index, g)[0]), R(SYSTEM_PROGRAM_ID)];
+  const base = ix("team_slot_add_deal_v3", accounts, (w) => w.pubkey(p.key).u8(p.kind).u64(p.amount).u16(p.dealFeeBps).pubkey(agency).u16(p.agencyBps), p);
+  return { ...base, accounts: [...base.accounts, ...(p.rest ?? [])] };
 }
 
 export function setGenesisConvertBandInstruction(p                                                                                                                                                                     )              {

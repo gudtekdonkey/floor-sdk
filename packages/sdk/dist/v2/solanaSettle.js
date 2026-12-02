@@ -54,6 +54,8 @@ export function solanaSettleInputsV2(l                 , opts                   
     nC: l.nC, bandF: [...l.bandF], bandFClaim: [...l.bandFClaim], ckAtF: l.ckAtF, ckFloorTokens: l.ckFloorTokens,
 
     kpot: l.kpot !== 0, kAtF: l.kAtF, kFloorTokens: l.kFloorTokens,
+
+    ...(l.kKept[0] | (l.kKept[1] << 8) | (l.kKept[2] << 16) ? { kKept: l.kKept[0] | (l.kKept[1] << 8) | (l.kKept[2] << 16) } : {}),
     feePpm: l.feePpm.map(n), feeStartPpm: l.feeStartPpm.map(n), sqrtFeeA: l.sqrtFeeA, sqrtFeeB: l.sqrtFeeB,
     graduated: l.graduated !== 0, nRanges: l.nRanges, ranges,
 

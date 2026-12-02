@@ -198,7 +198,7 @@ export function routeTradeAccountsV2(trader        , pool        , quoteTokenPro
     tokenVault: tokenVault(launch, pool.token), quoteVault: quoteVault(launch, pool.quote, quoteTokenProgram),
     traderBase: associatedTokenAddress(trader, pool.token, TOKEN_2022_PROGRAM_ID), traderQuote: associatedTokenAddress(trader, pool.quote, quoteTokenProgram),
     quoteTokenProgram, traderRef, escrow: traderRef ? traderRefEscrow(traderRef, pool.quote, quoteTokenProgram) : null,
-    user: pool.linked ? trader : null,
+    user: pool.linked ? trader : null, refVolumeBook: traderRef ? true : undefined,
   };
 }
 

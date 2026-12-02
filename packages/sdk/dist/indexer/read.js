@@ -9,7 +9,7 @@ import { errorCode } from "./contract.js";
 export * from "./bodies.js";
 export { ShapeError, decode } from "./decode.js";
 
-export { FIRSTS_MAX, POSITION_TOTALS_PAGE_MAX, TRADED_WALLETS_MAX, IDS_MAX, INDEXER_ROUTES, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, STREAM_STATE_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, indexerPath, query } from "./paths.js";
+export { COBUY_MIN_LAUNCHES, COBUY_WINDOW_S, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, POSITION_TOTALS_PAGE_MAX, TIES_ACTIVE_S, TIES_HOLD_DAYS, TIES_WALLETS_MAX, TIES_WINDOW_S, TRADED_WALLETS_MAX, IDS_MAX, INDEXER_ROUTES, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, indexerPath, query } from "./paths.js";
 export { ADDRESS_PREFIX_MIN, SEARCH_PAGE_DEFAULT, SEARCH_PAGE_MAX, SEARCH_PARITY_CORPUS, SEARCH_Q_MAX, SEARCH_SUBSTRING_MIN, searchFold, searchNeedle, searchNeedles, searchServed, searchServedTier, searchTier, searchTierFolded } from "./search.js";
 
 export * from "./partners.js";
@@ -89,6 +89,8 @@ export const readQuoteChain = (get     , id          )                        =>
 export const readDevTrades = (get     , id          , q                     = {})                       => readRoute(get, indexerPath.devTrades(id, q), B.DEV_TRADES);
 
 export const readBurns = (get     , id          , q                             = {})                   => readRoute(get, indexerPath.burns(id, q), B.BURNS);
+
+export const readDeals = (get     , id          )                   => readRoute(get, indexerPath.deals(id), B.DEALS);
 export const readLaunchLocks = (get     , id          )                         => readRoute(get, indexerPath.launchLocks(id), B.LAUNCH_LOCKS);
 
 export const readMarks = (get     , id          , q       = {})                   => readRoute(get, indexerPath.marks(id, q), B.MARKS);
@@ -100,12 +102,18 @@ export const readFloorSteps = (get     , id          , q                  = {}) 
 
 export const readLaunchTraded = (get     , id          , wallets                   )                          => readRoute(get, indexerPath.launchTraded(id, wallets), B.LAUNCH_TRADED);
 
+export const readLaunchTies = (get     , id          , q                 )                        => readRoute(get, indexerPath.launchTies(id, q), B.LAUNCH_TIES);
+
 export const readPositionTotals = (get     , wallet        , q                      = {})                            => readRoute(get, indexerPath.positionTotals(wallet, q), B.POSITION_TOTALS);
 
 export const readCandles = (get     , q              )                     => readRoute(get, indexerPath.candles(q), B.CANDLES);
 
 export const readCandlesMany = (get     , q                  )                         => readRoute(get, indexerPath.candlesMany(q), B.CANDLES_MANY);
 export const readCandleBundle = (get     , id          , q                                                    = {})                          => readRoute(get, indexerPath.candleBundle(id, q), B.CANDLE_BUNDLE);
+
+export const readMcap = (get     , id          , q            = {})                  => readRoute(get, indexerPath.mcap(id, q), B.MCAP);
+
+export const readHeld = (get     , id          , q           )                  => readRoute(get, indexerPath.held(id, q), B.HELD);
 export const readHighs = (get     , id          , q                                                = {})                   => readRoute(get, indexerPath.highs(id, q), B.HIGHS);
 
 export const readWalletTrades = (get     , wallet        , q                    = {})                          => readRoute(get, indexerPath.walletTrades(wallet, q), B.WALLET_TRADES);
@@ -119,9 +127,14 @@ export const readClaimHistory = (get     , wallet        , q             = {})  
 
 export const readClaimView = (get     , wallet        , q             = {})                       => readRoute(get, indexerPath.claimView(wallet, q), B.CLAIM_VIEW);
 export const readFirsts = (get     , wallet        )                                              => readRoute(get, indexerPath.firsts(wallet), B.FIRSTS);
+export const readWalletStats = (get     , wallet        )                         => readRoute(get, indexerPath.walletStats(wallet), B.WALLET_STATS);
+
+export const readCobuys = (get     , wallet        , q                     = {})                    => readRoute(get, indexerPath.cobuys(wallet, q), B.COBUYS);
 
 export const readFirstsMany = (get     , wallets                   )                                                      => readRoute(get, indexerPath.firstsMany(wallets), B.FIRSTS_MANY);
 export const readPeople = (get     , wallet        , q              = {})                    => readRoute(get, indexerPath.people(wallet, q), B.PEOPLE);
+
+export const readReferralLaunches = (get     , wallet        , q                        = {})                              => readRoute(get, indexerPath.referralLaunches(wallet, q), B.REFERRAL_LAUNCHES);
 export const readRoles = (get     , wallet        , q             = {})                   => readRoute(get, indexerPath.roles(wallet, q), B.ROLES);
 
 export const readHandlePlaces = (get     , handle        , q             = {})                          => readRoute(get, indexerPath.handlePlaces(handle, q), B.HANDLE_PLACES);

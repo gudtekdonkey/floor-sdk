@@ -31,7 +31,7 @@ export interface BookSell {
 }
 
 const noSplit = (): Split => ({ dF: 0n, ckAdd: 0n, ckTake: 0n, cAdd: 0n, kAdd: 0n, cTake: 0n, kTake: 0n, ms: 0n, booked: [0n, 0n, 0n, 0n], sqrtFNew: 0n });
-const noRelay = (): Relay => ({ nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, kept: 0 });
+const noRelay = (): Relay => ({ nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, merges: 0, tiers: 0, tail: false, kept: 0 });
 const add = (a: bigint, b: bigint): bigint => (a + b > U128_MAX ? fail("Overflow") : a + b);
 
 function upgrade(b: Book, row: SplitRow, sup: Supply): void {
@@ -41,6 +41,8 @@ function upgrade(b: Book, row: SplitRow, sup: Supply): void {
 
 function commit(dst: Book, src: Book): void {
   Object.assign(dst, src);
+
+  if (src.kKept === undefined) delete dst.kKept;
 }
 
 type Side = { row: SplitRow; sup: Supply } | null;

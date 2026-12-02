@@ -3,6 +3,7 @@
 import { fail } from "../index.js";
 import { creatorLegs, platformLegs } from "./fees.js";
 import { U64_MAX, U128_MAX } from "./wide.js";
+import { DEAL_FEE_CAP_MAX_BPS } from "./escrow.js";
 
 export const MAX_MEMBERS = 10;
 export const WEIGHT_ONE = 1_000_000_000n;
@@ -27,6 +28,8 @@ export { platformLegs as platformLegsV2, creatorLegs as creatorLegsV2 } from "./
 export { platformLegsOg as platformLegsOgV2, creatorLegsOg as creatorLegsOgV2 } from "./fees.js";
 
 const u128 = (x        )         => (x < 0n || x > U128_MAX ? fail("Overflow") : x);
+
+const dealPart = (leg        , bps        )         => (bps === 0 || leg === 0n ? 0n : (leg * BigInt(bps)) / 10_000n);
 const members = (n        , what        )       => {
   if (n !== MAX_MEMBERS) throw new RangeError(`${what}: ${n} entries, want ${MAX_MEMBERS}`);
 };
@@ -85,4 +88,29 @@ export function splitTeamBuyV2(tokens        , w                   , createdAt  
   const due = createdAt + CREATOR_BUY_LOCK_SECS > U64_MAX ? U64_MAX : createdAt + CREATOR_BUY_LOCK_SECS;
   if (now < due) fail("NotDue");
   return splitReleaseV2(tokens, w);
+}
+
+export function dealFee(owed        , bps        )                                {
+  if (bps > DEAL_FEE_CAP_MAX_BPS) fail("VaultShareOutOfRange");
+  const fee = dealPart(u128(owed), bps);
+  return { fee, rest: owed - fee };
+}
+
+export function dealFeeDebit(spent        , bps        )         {
+  if (bps > DEAL_FEE_CAP_MAX_BPS) fail("VaultShareOutOfRange");
+  u128(spent);
+  if (bps === 0) return spent;
+  const net = (x        )         => x - dealPart(x, bps);
+
+  const target = u128(spent + 1n);
+  let x = u128((target * 10_000n) / BigInt(10_000 - bps));
+  while (x > 0n && net(x - 1n) >= target) x -= 1n;
+  while (net(x) < target) x = u128(x + 1n);
+
+  return x - 1n;
+}
+
+export function seatNet(owed        , dealFeeBps        , agencyBps        )         {
+  const { rest } = dealFee(owed, dealFeeBps);
+  return rest - dealPart(rest, agencyBps);
 }

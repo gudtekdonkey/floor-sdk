@@ -7,13 +7,13 @@ import { nextBuyPriceX64 } from "../../math/v2/display.ts";
 import { LEG_BACKING, LEG_FLOOR, LEG_HOLDER, LEG_PLATFORM, LEG_TEAM } from "../../math/v2/fees.ts";
 import { priceImpactV2, quoteSellImpactV2 } from "../../math/v2/receipt.ts";
 import { sCirc } from "../../math/v2/supply.ts";
-import { CLAIM_SHARE_BOUGHT, CLAIM_TEAM_BUY, CLAIM_TRADER_REF } from "../../solana/floor/instructions.ts";
+import { CLAIM_SHARE_BOUGHT, CLAIM_TEAM_BUY, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF } from "../../solana/floor/instructions.ts";
 import { FLOOR_AMM_PROGRAM_ID, configPda, launchPda, refOwedPda, refOwedVault, teamSlotPda, traderLinkPda, traderRefEscrow, traderRefPda } from "../../solana/floor/program.ts";
 import { MAX_COMPUTE_UNIT_LIMIT, computeUnitLimitInstruction } from "../../solana/instruction.ts";
 import type { Instruction } from "../../solana/instruction.ts";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, WSOL_MINT, associatedTokenAddress } from "../../solana/pda.ts";
 import { closeAccountInstruction, createAssociatedTokenAccountIdempotentInstruction, syncNativeInstruction, systemTransferInstruction } from "../../solana/tx.ts";
-import { CLAIM_COMPUTE_UNIT_LIMIT_V2 } from "../../v2/claims.ts";
+import { CLAIM_COMPUTE_UNIT_LIMIT_V2, seatAgencyOf } from "../../v2/claims.ts";
 import { FLOOR_HOOK_PROGRAM_ID, buyWithPositionInstructions, claimInstructionV2, holderPositionPda, sellInstructionV2 } from "../../v2/solana.ts";
 import type { ClaimLaunchV2, TradeAccountsV2 } from "../../v2/solana.ts";
 import { quoteBuySolanaV2, solanaSettleInputsV2 } from "../../v2/solanaSettle.ts";
@@ -114,7 +114,7 @@ export function createSolanaClient(opts: FloorClientOptions<"solana">): FloorCli
       programId: pid, hookProgramId: hid, trader, launch: address, baseMint: l.baseMint, quoteMint: l.quoteMint, tokenVault: l.tokenVault, quoteVault: l.quoteVault,
       traderBase: associatedTokenAddress(baseOwner, l.baseMint, TOKEN_2022_PROGRAM_ID), traderQuote: associatedTokenAddress(quoteOwner, l.quoteMint, l.quoteTokenProgram),
       quoteTokenProgram: l.quoteTokenProgram, traderRef: hasRef ? ref : null, escrow: hasRef ? traderRefEscrow(ref, l.quoteMint, l.quoteTokenProgram) : null,
-      baseOwner, quoteOwner, quoteIsLaunch: await quoteIsLaunchOf(l),
+      refVolumeBook: hasRef ? true : undefined, baseOwner, quoteOwner, quoteIsLaunch: await quoteIsLaunchOf(l),
       ...(linked ? { user: trader, recipient: out !== trader ? out : null } : {}),
     };
   }
@@ -236,10 +236,29 @@ export function createSolanaClient(opts: FloorClientOptions<"solana">): FloorCli
         if (l.quoteMint !== p.quote) throw bad(`launch ${mint} trades in ${l.quoteMint}, not ${p.quote}`);
         const slot = teamSlotPda(address, pid)[0];
         const [isLaunch, slotAcc] = await Promise.all([quoteIsLaunchOf(l), get(slot)]);
-        return { mint, address, l, slot, isLaunch, slotAcc };
+
+        let seatAgency: { index: number; agency: string } | undefined;
+        if (slotAcc !== null && (p.types & CLAIM_TEAM_SLOT) !== 0) {
+
+          const decode = (seatAgencyData?: Uint8Array) => {
+            try {
+              return seatAgencyOf({ wallet: p.wallet, launch: address, teamSlotData: slotAcc.data, seatAgencyData, programId: pid });
+            } catch (e) {
+              throw new FloorError("BadAccount", `launch ${mint}: ${e instanceof Error ? e.message : String(e)}`, { source: "sdk", cause: e });
+            }
+          };
+          const sa = decode();
+          if (sa) {
+            const acc = await get(sa.address);
+            if (acc === null) throw new FloorError("BadAccount", `launch ${mint}: the wallet's seat carries an agency but its SeatAgency ${sa.address} is missing`, { source: "sdk" });
+            const full = decode(acc.data)!;
+            seatAgency = { index: full.index, agency: full.agency! };
+          }
+        }
+        return { mint, address, l, slot, isLaunch, slotAcc, seatAgency };
       }));
-      const launches: ClaimLaunchV2[] = read.map(({ address, l, slot, slotAcc }) => ({
-        launch: address, quoteVault: l.quoteVault, teamSlot: slotAcc !== null ? slot : null, baseMint: l.baseMint,
+      const launches: ClaimLaunchV2[] = read.map(({ address, l, slot, slotAcc, seatAgency }) => ({
+        launch: address, quoteVault: l.quoteVault, teamSlot: slotAcc !== null ? slot : null, baseMint: l.baseMint, ...(seatAgency ? { seatAgency } : {}),
         ...(tok ? { teamBuy: { baseMint: l.baseMint, tokenVault: l.tokenVault, walletBase: associatedTokenAddress(p.wallet, l.baseMint, TOKEN_2022_PROGRAM_ID) } } : {}),
       }));
       const last = read.at(-1);

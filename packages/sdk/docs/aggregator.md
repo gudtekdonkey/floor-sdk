@@ -51,6 +51,25 @@ const call = evmRouteCallV2(q, { router, to: recipient, deadline });
 // { to, data, ... }: send it from the trader's wallet
 ```
 
+## Any coin in, any coin out on EVM: FloorRouter
+
+The any-coin path on EVM is `FloorRouter` (`@floorlaunchpad/sdk/evm/router`): `buy` (any input coin to a launch token), `sell` (a launch token to any output coin) and `swap` (up one quote chain, down another). One router instance wraps one DEX router; the outside leg is a call you encode with `zapSwapData` (`@floorlaunchpad/sdk/evm/zap`, the DEX-leg encoder), and the router runs it for you inside the same transaction.
+
+```ts
+import { encodeRouterBuy, encodeRouterSell, encodeRouterSwap } from "@floorlaunchpad/sdk/evm/router";
+import { FLOOR_ROUTER_ADDRESSES, floorRouterAddressV2 } from "@floorlaunchpad/sdk/evm/chains";
+import { zapSwapData } from "@floorlaunchpad/sdk/evm/zap";
+
+// the router instances of a chain, one per DEX slot, both builds
+const books = FLOOR_ROUTER_ADDRESSES.base; // [{ slot, address, forCaller, deployer }, ...]
+const router = books.find((b) => b.forCaller && b.slot === "uniswap-ur")!.address;
+const data = encodeRouterBuy({ path, tokenIn, amountIn, swapData, minQuoteIn, minTokensOut, to, deadline }, chainId);
+```
+
+- Two builds are booked. The earlier one is live. The newer one (`forCaller: true`) names the CALLER on every trade it makes, so a person's trade is theirs in the logs; it is deployed after each chain's FloorAmm upgrade, so read `getCode` at the address before you rely on it. `floorRouterAddressV2({ deployer, slot })` derives an instance from its deployer and slot; the SDK derives the newer build's instances and never hard-codes them.
+- A multi-hop route through the newer build leaves the middle hops under the router's name in the raw logs. To read which person a `Trade` belongs to, pass the first `Sold` / `Bought` / `Zapped` after it to `ownProofOf` and `routedPerson` (`@floorlaunchpad/sdk/v2/devbuy`).
+- `FloorZap` stays on chain and its past trades still read, but the FLOOR site no longer uses it: start new integrations on `FloorRouter`.
+
 ## Things to know
 
 - The SDK never sends or signs. It returns instructions or calldata.

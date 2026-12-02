@@ -1,16 +1,17 @@
 
 
 import { fail } from "../index.ts";
-import { BIDS_MAX, KIND_BONDING, rangeIsFlat, rangeLiquidity } from "./book.ts";
+import { BIDS_MAX, KIND_BONDING, isK as isKSeg, rangeIsFlat, rangeLiquidity } from "./book.ts";
 import type { Book, Range } from "./book.ts";
 import type { SplitRow } from "./split.ts";
-import { FRAC, flatMoneyForTokens, flatTokensForMoney, liquidityForMoney, moneyBetween, sqrtAfterTokens, tokensBetween } from "./sqrt.ts";
+import { FRAC, flatMoneyForTokens, flatTokensForMoney, liquidityForMoney, liquidityForTokens, moneyBetween, sqrtAfterTokens, tokensBetween } from "./sqrt.ts";
 import type { Sqrt } from "./sqrt.ts";
 import { DOWN, UP, U128_MAX, U64_MAX, divW, isqrt, mulDiv, shlDiv } from "./wide.ts";
 
 const CUT_NUDGES = 8;
 
 const ov = <T>(x: T | null): T => (x === null ? fail("Overflow") : x);
+const isOverflow = (e: unknown): boolean => e instanceof Error && (e as { code?: string }).code === "Overflow";
 const u128 = (x: bigint): bigint => (x > U128_MAX ? fail("Overflow") : x);
 const u64 = (x: bigint): bigint => (x > U64_MAX ? fail("Overflow") : x);
 
@@ -51,13 +52,56 @@ function absorb(sqrtF: Sqrt, edge: Sqrt, left: bigint): RelaySeg {
   return { lo: sqrtF, hi: edge, money, fIn: f < money ? f : money };
 }
 
-export function mirror(ranges: readonly Range[], nRanges: number, sqrtF: Sqrt, top0: Sqrt, premium: bigint, tokCap: bigint, segMax: number = BIDS_MAX, absorbLast: boolean = false): { segs: RelaySeg[]; tokens: bigint; left: bigint } {
+function cutSlice(l: bigint, lo: Sqrt, hi: Sqrt, sqrtF: Sqrt, left: bigint, tokLeft: bigint, tok: bigint): { seg: RelaySeg; tok: bigint } | null {
+  const at = tok > tokLeft ? (sqrtAfterTokens(l, hi, tokLeft) ?? lo) : lo;
+  const ap = cutRoot(l, hi, sqrtF, left) ?? lo;
+  let a = ap > at ? ap : at;
+  if (a < lo) a = lo;
+  if (a > hi) a = hi;
+  for (let k = 0; k < CUT_NUDGES + 1 && a < hi; k++, a++) {
+    const c = slice(l, a, hi, sqrtF);
+    if (c.money - c.fIn <= left && c.tok <= tokLeft) return { seg: { lo: a, hi, money: c.money, fIn: c.fIn }, tok: c.tok };
+  }
+  return null;
+}
+
+function segTokens(g: RelaySeg): bigint {
+  return g.money === 0n ? 0n : ov(tokensBetween(ov(liquidityForMoney(g.lo, g.hi, g.money)), g.lo, g.hi, UP));
+}
+
+function cTail(sqrtF: Sqrt, top: Sqrt, left: bigint, kpool: bigint, tokLeft: bigint): { seg: RelaySeg; tok: bigint } | null {
+  try {
+    return cTailIn(sqrtF, top, left, kpool, tokLeft);
+  } catch (e) {
+
+    if (isOverflow(e)) return null;
+    throw e;
+  }
+}
+function cTailIn(sqrtF: Sqrt, top: Sqrt, left: bigint, kpool: bigint, tokLeft: bigint): { seg: RelaySeg; tok: bigint } | null {
+  if (kpool === 0n) {
+
+    const s = absorb(sqrtF, top, left);
+    const t = segTokens(s);
+    if (s.money > 0n && t <= tokLeft) return { seg: s, tok: t };
+  }
+  const m = absorb(sqrtF, top, u128(left + kpool)).money;
+  if (m === 0n) return null;
+  const ls = ov(liquidityForMoney(sqrtF, top, m));
+  if (ls === 0n) return null;
+  const tok = ov(tokensBetween(ls, sqrtF, top, UP));
+  return cutSlice(ls, sqrtF, top, sqrtF, left, tokLeft, tok);
+}
+
+export function mirror(ranges: readonly Range[], nRanges: number, sqrtF: Sqrt, top0: Sqrt, premium: bigint, tokCap: bigint, segMax: number = BIDS_MAX, absorbLast: boolean = false, tail: bigint | null = null): { segs: RelaySeg[]; tokens: bigint; left: bigint; tailed: boolean } {
   const segs: RelaySeg[] = [];
+  let tailed = false;
   let left = premium;
   let tokLeft = tokCap;
   let top = top0;
-  if (left === 0n || tokLeft === 0n || segMax <= 0 || top <= sqrtF) return { segs, tokens: 0n, left };
+  if (left === 0n || tokLeft === 0n || segMax <= 0 || top <= sqrtF) return { segs, tokens: 0n, left, tailed };
   let cutDone = false;
+  let skipped: { seg: RelaySeg; tok: bigint } | null = null;
   for (let i = nRanges - 1; i >= 0; i--) {
     const r = ranges[i];
     if (r.kind === KIND_BONDING || rangeIsFlat(r) || r.sqrtA >= top) continue;
@@ -69,6 +113,11 @@ export function mirror(ranges: readonly Range[], nRanges: number, sqrtF: Sqrt, t
     if (absorbLast && segs.length + 1 === segMax) break;
     const w = slice(l, lo, hi, sqrtF);
     if (w.money - w.fIn <= left && w.tok <= tokLeft) {
+
+      if (tail !== null && segs.length + 1 === segMax && w.money - w.fIn < left && w.tok < tokLeft) {
+        skipped = { seg: { lo, hi, money: w.money, fIn: w.fIn }, tok: w.tok };
+        break;
+      }
       segs.push({ lo, hi, money: w.money, fIn: w.fIn });
       left -= w.money - w.fIn;
       tokLeft -= w.tok;
@@ -76,36 +125,39 @@ export function mirror(ranges: readonly Range[], nRanges: number, sqrtF: Sqrt, t
       if (left === 0n || tokLeft === 0n || segs.length === segMax) break;
       continue;
     }
-    const at = sqrtAfterTokens(l, hi, tokLeft) ?? lo;
-    const ap = cutRoot(l, hi, sqrtF, left) ?? lo;
-    let a = ap > at ? ap : at;
-    if (a < lo) a = lo;
-    if (a > hi) a = hi;
-    for (let k = 0; k < CUT_NUDGES + 1 && a < hi; k++, a++) {
-      const c = slice(l, a, hi, sqrtF);
-      if (c.money - c.fIn <= left && c.tok <= tokLeft) {
-        segs.push({ lo: a, hi, money: c.money, fIn: c.fIn });
-        left -= c.money - c.fIn;
-        tokLeft -= c.tok;
-        top = a;
-        break;
-      }
+    const c = cutSlice(l, lo, hi, sqrtF, left, tokLeft, w.tok);
+    if (c !== null) {
+      segs.push(c.seg);
+      left -= c.seg.money - c.seg.fIn;
+      tokLeft -= c.tok;
+      top = c.seg.lo;
     }
     cutDone = true;
     break;
   }
 
+  if (tail !== null && !cutDone && left > 0n && tokLeft > 0n && top > sqrtF && segs.length < segMax) {
+    const ct = cTail(sqrtF, top, left, tail, tokLeft);
+    tailed = ct !== null;
+    const t = ct ?? skipped;
+    if (t !== null) {
+      segs.push(t.seg);
+      left -= t.seg.money - t.seg.fIn;
+      tokLeft -= t.tok;
+    }
+  }
+
   if (absorbLast && !cutDone && left > 0n && tokLeft > 0n && segs.length + 1 === segMax && top > sqrtF) {
     const g = absorb(sqrtF, top, left);
 
-    const tok = g.money === 0n ? 0n : ov(tokensBetween(ov(liquidityForMoney(g.lo, g.hi, g.money)), g.lo, g.hi, UP));
+    const tok = segTokens(g);
     if (g.money > 0n && tok <= tokLeft) {
       tokLeft -= tok;
       left -= g.money - g.fIn;
       segs.push(g);
     }
   }
-  return { segs, tokens: tokCap - tokLeft, left };
+  return { segs, tokens: tokCap - tokLeft, left, tailed };
 }
 
 export interface Relay {
@@ -116,6 +168,12 @@ export interface Relay {
   atF: bigint;
 
   kAtF: bigint;
+
+  merges: number;
+
+  tiers: number;
+
+  tail: boolean;
 
   kept: number;
 }
@@ -178,7 +236,7 @@ export function relay(b: Book, row: SplitRow, extraCk: bigint, circ: bigint, ckO
     n++;
   }
   const nTop = n;
-  const r: Relay = { nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, kept };
+  const r: Relay = { nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, merges: 0, tiers: 0, tail: false, kept };
   let lk = pool;
   if (room && n + 1 < BIDS_MAX) {
 
@@ -246,6 +304,15 @@ function pieceTokens(g: RelaySeg): bigint {
 }
 
 function kPiece(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
+  try {
+    return kPieceIn(sqrtF, top, left, cap);
+  } catch (e) {
+
+    if (isOverflow(e)) return { lo: 0n, hi: 0n, money: 0n, fIn: 0n };
+    throw e;
+  }
+}
+function kPieceIn(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
   const none: RelaySeg = { lo: 0n, hi: 0n, money: 0n, fIn: 0n };
   if (left === 0n || cap === 0n || top <= sqrtF) return none;
   const s0 = absorb(sqrtF, top, left);
@@ -261,6 +328,119 @@ function kPiece(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
   return none;
 }
 
+export const ROOM_MIN_SHARE_LOG2 = 20n;
+
+export function worthLaying(f: Sqrt, p: Sqrt, m: bigint, circ: bigint): boolean {
+  if (circ === 0n || m === 0n || p <= f) return false;
+
+  let s: RelaySeg;
+  try {
+    s = absorb(f, p, m);
+  } catch (e) {
+    if (isOverflow(e)) return false;
+    throw e;
+  }
+  if (s.money === 0n) return false;
+  const l = liquidityForMoney(f, p, s.money);
+  if (l === null) return false;
+  const tUb = tokensBetween(l, f, p, DOWN);
+  if (tUb === null) return true;
+  return tUb >= (circ + (1n << ROOM_MIN_SHARE_LOG2) - 1n) >> ROOM_MIN_SHARE_LOG2;
+}
+
+export function relayBook(b: Book, row: SplitRow, circ: bigint): Relay {
+  if (!b.kpot || !b.graduated) return { nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, merges: 0, tiers: 0, tail: false, kept: 0 };
+  return relayPots(b, row, { c: 0n, k: 0n }, { c: 0n, k: 0n }, circ);
+}
+
+interface Pair { u: number; d: number; tier: number; b: Sqrt; c: Sqrt }
+
+function keyBeats(x: Pair, o: Pair): boolean {
+  const w = x.b * o.c;
+  const wo = o.b * x.c;
+  if (w !== wo) return w < wo;
+  return x.d > o.d;
+}
+const sat1 = (x: bigint): bigint => (x > 0n ? x - 1n : 0n);
+
+function vsPair(a: Sqrt, b: Sqrt, c: Sqrt, dh: Sqrt, tU: bigint, tD: bigint): boolean {
+  const t = sat1(tU + tD) << 32n;
+  const td = tD << 32n;
+  const x1 = mulDiv(t, dh - c, dh, UP);
+  const y1 = mulDiv(td, b - c, b, DOWN);
+  const vs1 = x1 !== null && y1 !== null && x1 <= y1;
+  const x2 = mulDiv(sat1(tU) << 32n, a - c, c, UP);
+  const y2 = mulDiv(td, b - dh, b, DOWN);
+  const vs2 = x2 !== null && y2 !== null && x2 <= y2;
+  return vs1 && vs2;
+}
+
+function settleValue(t: bigint, claim: bigint, lo: Sqrt, hi: Sqrt): bigint {
+  const l = ov(liquidityForTokens(lo, hi, t));
+  const m = ov(moneyBetween(l, lo, hi, UP));
+  return m > claim ? m - claim : 0n;
+}
+
+function dropEntries(edge: Sqrt[], segs: RelaySeg[], tok: bigint[], claim: bigint[], kmask: number, n: number, at: number, w: number): { n: number; kmask: number } {
+  for (let k = at; k < n - w; k++) { segs[k] = segs[k + w]; tok[k] = tok[k + w]; claim[k] = claim[k + w]; }
+  for (let k = at; k <= n - w; k++) edge[k] = edge[k + w];
+  for (let k = n - w; k < n; k++) { segs[k] = { lo: 0n, hi: 0n, money: 0n, fIn: 0n }; tok[k] = 0n; claim[k] = 0n; edge[k + 1] = 0n; }
+  return { n: n - w, kmask: (kmask & ((1 << at) - 1)) | ((kmask >>> (at + w)) << at) };
+}
+
+function makeRoom(edge: Sqrt[], segs: RelaySeg[], tok: bigint[], claim: bigint[], kmask0: number, n0: number, target: number, pools: [bigint, bigint]): { merges: number; tiers: number; n: number; kmask: number } {
+  let n = n0;
+  let tiers = 0;
+  let kmask = kmask0;
+  const kept = (i: number): boolean => tok[i] > 0n || claim[i] > 0n;
+  let merges = 0;
+  let i = 0;
+  while (i < n && n > target) {
+    if (!kept(i) && segs[i].lo === segs[i].hi) ({ n, kmask } = dropEntries(edge, segs, tok, claim, kmask, n, i, 1));
+    else i++;
+  }
+  while (n > target) {
+    let best: Pair | null = null;
+    let up: number | null = null;
+    const beats = (c: Pair, b: Pair): boolean => c.tier < b.tier || (c.tier === b.tier && keyBeats(c, b));
+    for (let j = 0; j < n; j++) {
+      if (!kept(j)) continue;
+      if (up !== null && j - up <= 2) {
+        const u = up;
+        const same = ((kmask >>> u) & 1) === ((kmask >>> j) & 1);
+        const c: Pair = { u, d: j, tier: same ? 0 : 1, b: segs[u].hi, c: segs[j].lo };
+        if (best === null || beats(c, best)) {
+          if (!vsPair(segs[u].lo, segs[u].hi, segs[j].lo, segs[j].hi, tok[u], tok[j])) c.tier += 2;
+          if (best === null || beats(c, best)) best = c;
+        }
+      }
+      up = j;
+    }
+    if (best === null) break;
+    const u = best.u;
+    const d = best.d;
+    tiers |= 1 << best.tier;
+    const bu = (kmask >>> u) & 1;
+    const bd = (kmask >>> d) & 1;
+    const owner = bu === bd || tok[u] > tok[d] ? bu : tok[d] > tok[u] ? bd : 0;
+    if (bu !== bd) {
+      const x = owner === bu ? d : u;
+      let v = settleValue(tok[x], claim[x], segs[x].lo, segs[x].hi);
+      const pi = owner === 1 ? 1 : 0;
+      if (v > pools[pi]) v = pools[pi];
+      pools[pi] -= v;
+      pools[1 - pi] = u128(pools[1 - pi] + v);
+    }
+    segs[u] = { lo: segs[d].lo, hi: segs[u].hi, money: 0n, fIn: 0n };
+    tok[u] = u64(tok[u] + tok[d]);
+    claim[u] = u128(claim[u] + claim[d]);
+    kmask = (kmask & ~(1 << u)) | (owner << u);
+    ({ n, kmask } = dropEntries(edge, segs, tok, claim, kmask, n, u + 1, d - u));
+    merges++;
+  }
+  return { merges, tiers, n, kmask };
+}
+
 export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: bigint): Relay {
   if (!b.kpot) return relay(b, row, u128(add.c + add.k), circ, u128(take.c + take.k));
   const p = b.sqrtP;
@@ -268,9 +448,6 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
   const nc0 = b.nC;
   const nb0 = b.nBands;
   if (nb0 > nc0 + 1) fail("SqrtRange");
-  const kseg = nb0 === nc0 + 1 ? nc0 : null;
-
-  const kLive = kseg !== null && (b.bandTokens[kseg] > 0n || b.bandFClaim[kseg] > 0n) && p < b.bandEdge[kseg];
   let floor = b.floor - b.ckAtF;
   let cpool = u128(b.ckAtF - b.kAtF + add.c);
   let kpool = u128(b.kAtF + add.k);
@@ -279,12 +456,12 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
   const segs: RelaySeg[] = Array.from({ length: BIDS_MAX }, zero);
   const tok: bigint[] = Array(BIDS_MAX).fill(0n);
   const claim: bigint[] = Array(BIDS_MAX).fill(0n);
+  let kmask = 0;
   let n = 0;
   let kept = 0;
 
-  const ndis = kLive ? nc0 : nb0;
-  for (let i = 0; i < ndis; i++) {
-    const isK = i >= nc0;
+  for (let i = 0; i < nb0; i++) {
+    const isK = isKSeg(b, i);
     const lo = b.bandEdge[i + 1];
     const hi = b.bandEdge[i];
     const fi = b.bandF[i] < b.bandMoney[i] ? b.bandF[i] : b.bandMoney[i];
@@ -293,7 +470,7 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
     else cpool = u128(cpool + prem);
     floor = u128(floor + fi);
     const klo = lo > p ? lo : p;
-    if (!isK && hi > klo && (b.bandTokens[i] > 0n || b.bandFClaim[i] > 0n)) {
+    if (hi > klo && (b.bandTokens[i] > 0n || b.bandFClaim[i] > 0n)) {
       if (n > 0 && edge[n] !== hi) {
         segs[n] = { lo: hi, hi: edge[n], money: 0n, fIn: 0n };
         edge[n + 1] = hi;
@@ -304,6 +481,7 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
       tok[n] = b.bandTokens[i];
       claim[n] = b.bandFClaim[i];
       edge[n + 1] = klo;
+      if (isK) kmask |= 1 << n;
       n++;
       kept++;
     } else if (b.bandTokens[i] > 0n) {
@@ -322,85 +500,78 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
   if (take.c > cpool || take.k > kpool) fail("Overflow");
   cpool -= take.c;
   kpool -= take.k;
-  const r: Relay = { nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, kept };
+  const r: Relay = { nC: 0, nK: 0, laidC: 0n, laidK: 0n, atF: 0n, kAtF: 0n, merges: 0, tiers: 0, tail: false, kept };
+  const room = p > f && f > 0n;
+
+  const pf = room && n > 0 && edge[n] > p ? 1 : 0;
+  const target = BIDS_MAX - 3 - pf;
+  if (room && n > target && worthLaying(f, p, u128(cpool + kpool), circ)) {
+    const pools: [bigint, bigint] = [cpool, kpool];
+    const m = makeRoom(edge, segs, tok, claim, kmask, n, target, pools);
+    r.merges = m.merges;
+    r.tiers = m.tiers;
+    n = m.n;
+    kmask = m.kmask;
+    [cpool, kpool] = pools;
+  }
+  if (room && pf === 1 && n < BIDS_MAX) {
+    segs[n] = { lo: p, hi: edge[n], money: 0n, fIn: 0n };
+    edge[n + 1] = p;
+    n++;
+  }
   const nTop = n;
   let nC = n;
   let kOut = false;
-  if (kLive && kseg !== null) {
+  if (room && n + 1 < BIDS_MAX) {
+    if (floor * (1n << 16n) >= f * f) fail("Overflow");
+    let backed: bigint | null = null;
+    let cap = circ;
+    let cs: RelaySeg[];
+    let ks: RelaySeg;
+    let lc: bigint;
+    for (;;) {
 
-    const klo = b.bandEdge[kseg + 1];
-    const khi = b.bandEdge[kseg];
-    if (n > 0 && edge[n] !== khi) {
-      segs[n] = { lo: khi, hi: edge[n], money: 0n, fIn: 0n };
-      edge[n + 1] = khi;
-      n++;
-      nC = n;
-    }
-    edge[n] = khi;
-    segs[n] = { lo: klo, hi: khi, money: b.bandMoney[kseg], fIn: b.bandF[kseg] };
-    tok[n] = b.bandTokens[kseg];
-    claim[n] = b.bandFClaim[kseg];
-    edge[n + 1] = klo;
-    n++;
-    kOut = true;
-  } else {
-    const room = p > f && f > 0n;
-    if (room && n > 0 && edge[n] > p) {
-      segs[n] = { lo: p, hi: edge[n], money: 0n, fIn: 0n };
-      edge[n + 1] = p;
-      n++;
-    }
-    if (room && n + 1 < BIDS_MAX) {
-      if (floor * (1n << 16n) >= f * f) fail("Overflow");
-      let backed: bigint | null = null;
-      let cap = circ;
-      let cs: RelaySeg[];
-      let ks: RelaySeg;
-      let lc: bigint;
-      for (;;) {
+      const c = mirror(b.ranges, b.nRanges, f, p, cpool, cap, BIDS_MAX - 1 - n, false, kpool);
+      cs = c.segs;
+      r.tail = c.tailed;
+      const ktop = cs.length > 0 ? cs[cs.length - 1].lo : p;
 
-        const c = mirror(b.ranges, b.nRanges, f, p, cpool, cap, BIDS_MAX - 1 - n, false);
-        cs = c.segs;
-        const ktop = cs.length > 0 ? cs[cs.length - 1].lo : p;
-
-        ks = kPiece(f, ktop, kpool, cap - c.tokens);
-        let fi = ks.fIn;
-        for (const g of cs) fi += g.fIn;
-        if (fi <= floor || cap === 0n) {
-          lc = c.left;
-          break;
-        }
-        if (backed === null) backed = ov(flatTokensForMoney(f, floor, DOWN));
-        if (cap > backed) cap = backed;
-        else {
-          const short = ov(flatTokensForMoney(f, fi - floor, UP));
-          const d = short + BigInt(cs.length + 1) + 1n;
-          cap = cap > d ? cap - d : 0n;
-        }
+      ks = kPiece(f, ktop, kpool, cap - c.tokens);
+      let fi = ks.fIn;
+      for (const g of cs) fi += g.fIn;
+      if (fi <= floor || cap === 0n) {
+        lc = c.left;
+        break;
       }
-      if (n === 0 && (cs.length > 0 || ks.money > 0n)) edge[0] = p;
-      cs.forEach((g, j) => {
-        segs[n + j] = g;
-        edge[n + j + 1] = g.lo;
-        r.laidC += g.money - g.fIn;
-      });
-      n += cs.length;
-      nC = n;
-      cpool = lc;
-      if (ks.money > 0n) {
-        segs[n] = ks;
-        edge[n + 1] = ks.lo;
-        r.laidK = ks.money - ks.fIn;
-        kpool -= r.laidK;
-        n++;
-        kOut = true;
+      if (backed === null) backed = ov(flatTokensForMoney(f, floor, DOWN));
+      if (cap > backed) cap = backed;
+      else {
+        const short = ov(flatTokensForMoney(f, fi - floor, UP));
+        const d = short + BigInt(cs.length + 1) + 1n;
+        cap = cap > d ? cap - d : 0n;
       }
-    } else nC = n;
+    }
+    if (n === 0 && (cs.length > 0 || ks.money > 0n)) edge[0] = p;
+    cs.forEach((g, j) => {
+      segs[n + j] = g;
+      edge[n + j + 1] = g.lo;
+      r.laidC += g.money - g.fIn;
+    });
+    n += cs.length;
+    nC = n;
+    cpool = lc;
+    if (ks.money > 0n) {
+      segs[n] = ks;
+      edge[n + 1] = ks.lo;
+      r.laidK = ks.money - ks.fIn;
+      kpool -= r.laidK;
+      n++;
+      kOut = true;
+    }
   }
 
   let fIn = 0n;
   for (let i = nTop; i < n; i++) fIn += segs[i].fIn;
-  if (kLive) fIn -= segs[n - 1].fIn;
   const atF = u128(cpool + kpool);
   if (floor < fIn) fail("Overflow");
   b.floor = u128(floor - fIn + atF);
@@ -408,6 +579,8 @@ export function relayPots(b: Book, row: SplitRow, add: Pots, take: Pots, circ: b
   b.kAtF = kpool;
   b.nBands = n;
   b.nC = kOut ? n - 1 : nC;
+  if (kmask !== 0) b.kKept = kmask;
+  else delete b.kKept;
   b.bandEdge = Array.from({ length: BIDS_MAX + 1 }, (_, i) => (n > 0 && i <= n ? edge[i] : 0n));
   b.bandMoney = segs.map((g, i) => (i < n ? g.money : 0n));
   b.bandF = segs.map((g, i) => (i < n ? g.fIn : 0n));

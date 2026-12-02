@@ -1,6 +1,8 @@
 
 
 import { bytesToHex, encodeAbi, encodeCall } from "./abi.ts";
+import { FLOOR_ROUTER_ADDRESSES, chainById } from "./chains.ts";
+import { encodeRouterBuy } from "./router.ts";
 
 export const SQUID_CALL = { Default: 0, FullTokenBalance: 1, FullNativeBalance: 2, CollectTokenBalance: 3 } as const;
 
@@ -8,7 +10,7 @@ export const SQUID_FULL = 0n;
 
 const SOLANA_CHAINS: readonly (number | string)[] = [101, 1151111081099710, "solana", "solana-mainnet-beta"];
 
-export type SquidHookCode = "SOLANA" | "RECIPIENT_IS_MULTICALL" | "BAD_RECIPIENT" | "NO_MINIMUM" | "NATIVE_QUOTE" | "NOT_WHOLE_UNITS" | "BAD_ADDRESS";
+export type SquidHookCode = "SOLANA" | "RECIPIENT_IS_MULTICALL" | "BAD_RECIPIENT" | "NO_MINIMUM" | "NATIVE_QUOTE" | "NOT_WHOLE_UNITS" | "BAD_ADDRESS" | "BAD_ROUTER" | "BAD_PATH";
 
 export class SquidHookError extends Error {
   readonly code: SquidHookCode;
@@ -39,7 +41,7 @@ export type SquidHook = {
 
 export const SQUID_TOKEN_SCALE = 10n ** 12n;
 
-export const SQUID_GAS = { transfer: 100_000, buy: 1_100_000, sell: 850_000, zapBuy: 1_300_000, passOn: 30_000 } as const;
+export const SQUID_GAS = { transfer: 100_000, buy: 1_100_000, sell: 850_000, routerBuy: 1_300_000, passOn: 30_000 } as const;
 
 type Common = {
   chainId: number | string;
@@ -96,14 +98,28 @@ export function buyHookErc20(p: Common & { quote: string; minTokensOut: bigint }
   };
 }
 
-export function buyHookNative(p: Common & { zap: string; swapData: string; minQuoteIn: bigint; minTokensOut: bigint; quote: string }): SquidHook {
+export function squidRouterFor(chainId: number, slot: string): string | null {
+  const chain = chainById(chainId);
+  return chain === null ? null : (FLOOR_ROUTER_ADDRESSES[chain.key].find((r) => r.forCaller && r.slot === slot)?.address ?? null);
+}
+
+export function buyHookNative(p: Common & { router: string; swapData: string; minQuoteIn: bigint; minTokensOut: bigint | readonly bigint[]; quote: string; path?: readonly bigint[] }): SquidHook {
   checkCommon(p);
   const user = checkUser(p);
-  if (p.minQuoteIn <= 0n || p.minTokensOut <= 0n) throw new SquidHookError("NO_MINIMUM", "minQuoteIn and minTokensOut must be > 0");
-  const zap = lc(p.zap, "zap");
+  const router = lc(p.router, "router");
+  if (router === ZERO || router === lc(p.floorAmm, "floorAmm")) throw new SquidHookError("BAD_ROUTER", router);
+  const chain = chainById(Number(p.chainId));
+  if (chain !== null && FLOOR_ROUTER_ADDRESSES[chain.key].some((r) => !r.forCaller && r.address.toLowerCase() === router)) {
+    throw new SquidHookError("BAD_ROUTER", `${router} is the earlier router build: it would name SquidMulticall as the trader; use the forCaller build`);
+  }
+  const path = [...(p.path ?? [p.launchId])];
+  const mins = typeof p.minTokensOut === "bigint" ? [p.minTokensOut] : [...p.minTokensOut];
+  if (path.length === 0 || path[path.length - 1] !== p.launchId || mins.length !== path.length) throw new SquidHookError("BAD_PATH", "one minimum a hop, the path ends at launchId");
+  if (p.minQuoteIn <= 0n || mins.some((m) => m <= 0n)) throw new SquidHookError("NO_MINIMUM", "minQuoteIn and every minTokensOut must be > 0");
   const quote = lc(p.quote, "quote");
+  const buy = encodeRouterBuy({ path, tokenIn: ZERO, amountIn: 0n, swapData: p.swapData, minQuoteIn: p.minQuoteIn, minTokensOut: mins, to: user, deadline: p.deadline }, Number(p.chainId));
   const calls = [
-    call(SQUID_CALL.FullNativeBalance, zap, 0n, bytesToHex(encodeCall("buyWithEth(uint256,bytes,uint256,uint256,address,uint256)", [p.launchId, p.swapData, p.minQuoteIn, p.minTokensOut, user, p.deadline])), "0x", SQUID_GAS.zapBuy),
+    call(SQUID_CALL.FullNativeBalance, router, 0n, buy, "0x", SQUID_GAS.routerBuy),
     call(SQUID_CALL.FullNativeBalance, user, 0n, "0x", "0x", SQUID_GAS.passOn),
   ];
 

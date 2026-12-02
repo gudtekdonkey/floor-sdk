@@ -84,7 +84,7 @@ const LAUNCH_FIELDS = {
 
   graduation: nullable(object({ block: int, timestamp: int, tx: str })),
 
-  teamSlot: array(object({ wallet: str, place: int })),
+  teamSlot: array(object({ wallet: str, place: int, shareBps: optional(nullable(int)), owed: optional(nullable(big)), claimed: optional(nullable(big)), teamBuy: optional(nullable(big)), teamBuyLocked: optional(nullable(big)), unlockAt: optional(nullable(int)) })),
   phase: oneOf("bonding", "stacks", "tail"),
   floorX64: big,
   sqrtF: big,
@@ -373,6 +373,22 @@ export const CANDLE = object({
 });
 export type Candle = Infer<typeof CANDLE>;
 
+export const MCAP_INTERVALS = ["1h", "1d"] as const;
+
+export const MCAP_PAGE_MAX = 2_000;
+
+export const MCAP_POINT = object({ time: int, marketCap: big, supply: big, priceX64: big });
+export type McapPoint = Infer<typeof MCAP_POINT>;
+
+export const MCAP = object({ indexed, launch: str, interval: oneOf(...MCAP_INTERVALS), points: array(MCAP_POINT), next: nullable(int) });
+export type Mcap = Infer<typeof MCAP>;
+
+export const HELD_ROW = object({ at: int, wallets: int, tokens: big });
+export type HeldRow = Infer<typeof HELD_ROW>;
+
+export const HELD = object({ indexed, launch: str, interval: nullable(oneOf(...MCAP_INTERVALS)), rows: array(HELD_ROW), next: nullable(int) });
+export type Held = Infer<typeof HELD>;
+
 const USD_RATE = object({ centsX64: nullable(big), source: nullable(str), ageS: nullable(int) });
 
 export const CANDLES = object({
@@ -539,11 +555,75 @@ export const POSITION_TOTALS = checked(
 );
 export type PositionTotals = Infer<typeof POSITION_TOTALS>;
 
+export const STATS_MONEY = object({ byQuote: record(big), usd: decimal, usdMissing: int });
+
+export const WALLET_STATS = object({
+  indexed: nullable(INDEXED),
+  wallet: str,
+  trader: object({
+    trades: int, buys: int, sells: int, launches: int,
+    volume: STATS_MONEY,
+    realised: object({ byQuote: record(roundTrip), usd: decimal, usdMissing: int }),
+    closed: int, wins: int, winRateBps: nullable(int),
+    biggestWin: nullable(object({ usd: decimal, launch: str })),
+    biggestLoss: nullable(object({ usd: decimal, launch: str })),
+    early: object({ firstBuyers: int, firstMinutes: int, buyersN: int, windowS: int }),
+    avgHoldS: nullable(int),
+    resaleBps: nullable(int),
+  }),
+  member: object({
+    places: int, launches: int,
+    buybacks: object({ count: int, spent: STATS_MONEY, tokens: big, weightedBps: nullable(int), weightedBpsByQuote: record(int), meanBps: nullable(int), firstTs: nullable(int), lastTs: nullable(int) }),
+    buybackDays: object({ days: int, streak: int, bestStreak: int, lastDay: nullable(int) }),
+    teamShare: object({ withdrawn: STATS_MONEY, boughtBack: STATS_MONEY, owed: nullable(STATS_MONEY), owedShareBoughtTokens: nullable(big) }),
+    burns: object({ count: int, tokens: big, supplyBps: int, usd: decimal, usdMissing: int }),
+    sold: object({ count: int, tokens: big, quote: STATS_MONEY, boughtTokens: big, soldBps: nullable(int) }),
+    teamBuy: object({
+      launches: int, tokens: big, burned: big, sold: big, kept: big, locked: big, unsplit: int,
+      launchesSold: int, launchesKept: int, firstSoldTs: nullable(int), avgHeldAfterLockS: nullable(int),
+      owedTokens: nullable(big), lockedTokens: nullable(big),
+    }),
+  }),
+  creator: object({
+    launches: int, graduated: int, graduationBps: nullable(int), medianGraduateS: nullable(int),
+    peakMcap: object({ bestUsd: nullable(decimal), bestLaunch: nullable(str), medianUsd: nullable(decimal) }),
+    volume: STATS_MONEY, holders: int, activeLaunches: int, activeWindowS: int,
+    teamBuy: object({ launches: int, tokens: big, cost: STATS_MONEY, unsplit: int, toOtherPlaces: big }),
+    teamSlot: object({ launches: int, members: int, maxMembers: int }),
+    refs: object({ takenFromTeamShare: STATS_MONEY }),
+  }),
+  referrer: object({ referred: int, earned: STATS_MONEY, owed: nullable(STATS_MONEY) }),
+});
+export type WalletStats = Infer<typeof WALLET_STATS>;
+
 export const LAUNCH_TRADED = checked(
   object({ indexed, launch: str, traded: array(object({ wallet: str, traded: bool, firstTs: nullable(int) })), asOf: nullable(str) }),
   (b) => (b.traded.some((r) => r.traded === (r.firstTs === null)) ? "firstTs exactly where traded" : null),
 );
 export type LaunchTraded = Infer<typeof LAUNCH_TRADED>;
+
+export const DEAL_PROOF = object({ state: int, hash: nullable(str), windowEnds: nullable(big), objected: bool });
+
+export const DEAL_SPLIT = object({ kind: int, kol: str, kolPart: big, agency: nullable(str), agencyPart: big, tiers: array(nullable(str)), refs: array(big), feeRest: big });
+
+export const DEAL_UPFRONT = object({ amount: big, fee: big, token: str, timestamp: int, tx: str });
+export type DealUpfront = Infer<typeof DEAL_UPFRONT>;
+
+export const DEAL = object({
+  escrow: str, launcher: str, kol: str, ref32: str, asset: str, isToken: bool, version: int,
+  targets: array(big), amounts: array(big), total: big, expiry: big, armedAt: array(big),
+  released: array(nullable(object({ amount: big, fee: big, marketCap: big }))),
+
+  upfront: array(DEAL_UPFRONT),
+  refunded: nullable(big), cancelAgreed: int, cancelled: bool,
+  kinds: array(int), proofMask: int, agency: nullable(str), agencyBps: int, volAtLock: big,
+  proof: array(nullable(DEAL_PROOF)), split: array(nullable(DEAL_SPLIT)),
+});
+export type Deal = Infer<typeof DEAL>;
+
+export const SEAT_AGENCY = object({ place: int, key: str, agency: str, agencyBps: int, paid: big });
+export const DEALS = object({ indexed, launch: str, deals: array(DEAL), seatAgencies: array(SEAT_AGENCY) });
+export type Deals = Infer<typeof DEALS>;
 
 const LOCK_HOLDER = object({ wallet: str, place: nullable(int) });
 
@@ -717,7 +797,7 @@ export const PEOPLE_ROLE = object({ kind: oneOf("trader", "creator"), tier: int,
 export const PEOPLE = object({
   indexed,
   wallet: str,
-  people: array(object({ wallet: str, chain: str, roles: array(PEOPLE_ROLE), earned: PER_QUOTE, teamMilestone: PER_QUOTE, unclaimed: PER_QUOTE })),
+  people: array(object({ wallet: str, chain: str, boundAt: optional(int), roles: array(PEOPLE_ROLE), earned: PER_QUOTE, teamMilestone: PER_QUOTE, unclaimed: PER_QUOTE })),
   pooled: PER_QUOTE,
 
   accountsAt: optional(nullable(int)),
@@ -727,6 +807,91 @@ export const PEOPLE = object({
   next: optional(nullable(str)),
 });
 export type People = Infer<typeof PEOPLE>;
+
+export const TIE_FIRST_BUY = object({ ts: int, quote: big, usd: nullable(decimal) });
+export type TieFirstBuy = Infer<typeof TIE_FIRST_BUY>;
+
+const TIE_FLOW = { buys: int, buyQuote: big, buyUsd: decimal, sells: int, sellQuote: big, sellUsd: decimal, usdMissing: int } as const;
+
+const TIE_EARNED_TIER = object({ quote: big, usd: decimal });
+
+export const TIE_EARNED = object({ tier1: TIE_EARNED_TIER, tier2: TIE_EARNED_TIER, tier3: TIE_EARNED_TIER, usdMissing: int });
+export type TieEarned = Infer<typeof TIE_EARNED>;
+
+export const REFERRAL_LAUNCH_ROW = object({
+  launch: str,
+  token: str,
+  quote: str,
+  createdTs: int,
+  self: nullable(TIE_FIRST_BUY),
+  creator: bool,
+  teamSlot: bool,
+  buyers: int,
+  before: int,
+  after: int,
+  medianLeadS: nullable(int),
+  medianLagS: nullable(int),
+  earned: TIE_EARNED,
+  teamMilestone: TIE_EARNED,
+  referees: array(object({
+    wallet: str,
+    linked: array(object({ quote: str, tier: int })),
+    credited: array(object({ kind: oneOf("trader", "creator"), tier: int })),
+    teamSlot: bool,
+    firstBuy: TIE_FIRST_BUY,
+    offsetS: nullable(int),
+    ...TIE_FLOW,
+    followed: nullable(object(TIE_FLOW)),
+  })),
+});
+export type ReferralLaunchRow = Infer<typeof REFERRAL_LAUNCH_ROW>;
+export const REFERRAL_LAUNCHES = object({
+  indexed,
+  wallet: str,
+  membership: oneOf("linkedNowOrEverCredited"),
+
+  people: int,
+  launches: array(REFERRAL_LAUNCH_ROW),
+
+  next: nullable(str),
+});
+export type ReferralLaunches = Infer<typeof REFERRAL_LAUNCHES>;
+
+export const LAUNCH_TIES = object({
+  indexed,
+  launch: str,
+  quote: str,
+  at: int,
+  from: int,
+  to: int,
+  activeFrom: int,
+  activeTo: int,
+  holdingSource: oneOf("trades"),
+  wallets: array(object({
+    wallet: str,
+    active: bool,
+    firstFloorTradeAt: nullable(int),
+    teamSlot: bool,
+    firstBuy: nullable(TIE_FIRST_BUY),
+    offsetS: nullable(int),
+    inWindow: bool,
+    ...TIE_FLOW,
+    holding: array(object({ days: int, at: int, peak: nullable(big), held: nullable(big) })),
+  })),
+  base: object({ active: int, bought: int, ratePpm: nullable(int) }),
+});
+export type LaunchTies = Infer<typeof LAUNCH_TIES>;
+
+export const COBUYS = object({
+  indexed,
+  wallet: str,
+  windowS: int,
+  minLaunches: int,
+  launches: int,
+  total: int,
+  cobuys: array(object({ wallet: str, launches: int, firstTs: int, lastTs: int })),
+});
+export type Cobuys = Infer<typeof COBUYS>;
 
 export const ROLES = object({
   indexed,

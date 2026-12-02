@@ -102,17 +102,17 @@ export function teamShareBuyAndClaimInstructionsV2(
   const teamSlot = p.teamSlot ?? teamSlotPdaOf(p.launch, p.programId)[0];
   const memberBase = p.memberBase ?? associatedTokenAddress(p.member, p.baseMint, TOKEN_2022_PROGRAM_ID);
   const open = p.openMemberBase ?? p.memberBase === undefined;
-  const { quoteTokenProgram, config, destination, openMemberBase: _o, unwrapSol, quoteIsLaunch, ...buy } = p;
+  const { quoteTokenProgram, config, destination, openMemberBase: _o, unwrapSol, quoteIsLaunch, seatAgency, ...buy } = p;
   const claim = claimInstructionV2({
     programId: p.programId, hookProgramId: p.hookProgramId, sender: p.member, wallet: p.member, quoteMint: p.quoteMint, quoteTokenProgram,
     destination: destination ?? associatedTokenAddress(p.member, p.quoteMint, quoteTokenProgram), config: config ?? configPdaOf(p.programId)[0],
     refOwed: null, refOwedVault: null, types: TEAM_SHARE_BUY_AND_CLAIM_TYPES_V2,
     unwrap: (unwrapSol ?? true) && p.quoteMint === WSOL_MINT && quoteTokenProgram === TOKEN_PROGRAM_ID, quoteIsLaunch,
-    launches: [{ launch: p.launch, quoteVault: p.quoteVault, teamSlot, teamBuy: { baseMint: p.baseMint, tokenVault: p.tokenVault, walletBase: memberBase } }],
+    launches: [{ launch: p.launch, quoteVault: p.quoteVault, teamSlot, teamBuy: { baseMint: p.baseMint, tokenVault: p.tokenVault, walletBase: memberBase }, ...(seatAgency ? { seatAgency } : {}) }],
   });
   return [
     ...(open ? [createAssociatedTokenAccountIdempotentInstruction({ payer: p.member, owner: p.member, mint: p.baseMint, tokenProgram: TOKEN_2022_PROGRAM_ID })] : []),
-    teamShareBuyInstructionV2({ ...buy, teamSlot, memberBase, quoteTokenProgram, quoteIsLaunch }),
+    teamShareBuyInstructionV2({ ...buy, teamSlot, memberBase, quoteTokenProgram, quoteIsLaunch, ...(seatAgency ? { seatAgency: { ...seatAgency, quoteTokenProgram, quoteIsLaunch } } : {}) }),
     claim,
   ];
 }

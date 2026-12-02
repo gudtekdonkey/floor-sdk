@@ -36,13 +36,17 @@ export const routePath                                                    = {
   quoteChain: (a) => indexerPath.quoteChain(a.launch),
   devTrades: ({ launch, ...q }) => indexerPath.devTrades(launch, q),
   burns: ({ launch, ...q }) => indexerPath.burns(launch, q),
+  deals: (a) => indexerPath.deals(a.launch),
   launchLocks: (a) => indexerPath.launchLocks(a.launch),
   marks: ({ launch, ...q }) => indexerPath.marks(launch, q),
   price: (a) => indexerPath.price(a.launch),
   raiseSeries: ({ launch, ...q }) => indexerPath.raiseSeries(launch, q),
   floorSteps: ({ launch, ...q }) => indexerPath.floorSteps(launch, q),
   launchTraded: (a) => indexerPath.launchTraded(a.launch, a.wallets),
+  launchTies: ({ launch, ...q }) => indexerPath.launchTies(launch, q),
   highs: ({ launch, ...q }) => indexerPath.highs(launch, q),
+  mcap: ({ launch, ...q }) => indexerPath.mcap(launch, q),
+  held: ({ launch, ...q }) => indexerPath.held(launch, q),
   candles: (a) => indexerPath.candles(a),
   candlesMany: (a) => indexerPath.candlesMany(a),
   candleBundle: ({ launch, ...q }) => indexerPath.candleBundle(launch, q),
@@ -55,9 +59,12 @@ export const routePath                                                    = {
   walletLocks: ({ wallet, ...q }) => indexerPath.walletLocks(wallet, q),
   claimHistory: ({ wallet, ...q }) => indexerPath.claimHistory(wallet, q),
   firsts: (a) => indexerPath.firsts(a.wallet),
+  walletStats: (a) => indexerPath.walletStats(a.wallet),
+  cobuys: ({ wallet, ...q }) => indexerPath.cobuys(wallet, q),
   firstsMany: (a) => indexerPath.firstsMany(a.wallets),
   claimView: ({ wallet, ...q }) => indexerPath.claimView(wallet, q),
   people: ({ wallet, ...q }) => indexerPath.people(wallet, q),
+  referralLaunches: ({ wallet, ...q }) => indexerPath.referralLaunches(wallet, q),
   roles: ({ wallet, ...q }) => indexerPath.roles(wallet, q),
   handlePlaces: ({ handle, ...q }) => indexerPath.handlePlaces(handle, q),
   traderBoard: (a) => indexerPath.traderBoard(a ?? {}),
@@ -77,7 +84,7 @@ export const routePath                                                    = {
   health: () => "/health",
 };
 
-export const DRAIN_NAMES = ["trades", "launchClaims", "memberSold", "burns", "walletTrades", "launches", "search", "marks", "inbox", "positions", "walletLocks", "claimHistory", "people", "roles", "tokenHolders", "tonActivity", "cgHistoricalTrades", "floorRouted", "devBuys", "claimView", "handlePlaces", "positionTotals"]         ;
+export const DRAIN_NAMES = ["trades", "launchClaims", "memberSold", "burns", "walletTrades", "launches", "search", "marks", "inbox", "positions", "walletLocks", "claimHistory", "people", "roles", "tokenHolders", "tonActivity", "cgHistoricalTrades", "floorRouted", "devBuys", "claimView", "handlePlaces", "positionTotals", "referralLaunches", "mcap", "held"]         ;
 
 export function createIndexerClient(opts                      )                {
 

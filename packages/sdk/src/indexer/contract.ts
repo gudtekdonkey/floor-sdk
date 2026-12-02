@@ -4,8 +4,10 @@ import type { Decoder } from "./decode.ts";
 import { unknown } from "./decode.ts";
 import * as B from "./bodies.ts";
 import * as P from "./partners.ts";
-import { CANDLES_MANY_IDS_MAX, CANDLES_MANY_LIMIT_DEFAULT, CANDLES_MANY_ROWS_MAX, FIRSTS_MAX, POSITION_TOTALS_PAGE_MAX, TRADED_WALLETS_MAX, IDS_MAX, LAUNCH_LISTS_QUOTES_MAX, LAUNCH_LISTS_ROWS_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, STREAM_STATE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX } from "./paths.ts";
+import { CANDLES_MANY_IDS_MAX, CANDLES_MANY_LIMIT_DEFAULT, CANDLES_MANY_ROWS_MAX, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, TIES_WALLETS_MAX, POSITION_TOTALS_PAGE_MAX, TRADED_WALLETS_MAX, IDS_MAX, LAUNCH_LISTS_QUOTES_MAX, LAUNCH_LISTS_ROWS_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, HELD_AT_MAX, HELD_WALLETS_MAX } from "./paths.ts";
 import { SEARCH_PAGE_DEFAULT, SEARCH_PAGE_MAX, SEARCH_Q_MAX } from "./search.ts";
+import { PARTNER_QUOTE_UNIT } from "../scaledUi.ts";
+import type { QuoteUnit } from "../scaledUi.ts";
 
 export const UNITS = {
   site: "raw quote base units, token math units (6 dp), Q64.64 prices, unix s; bigint as decimal strings; USD as decimal strings",
@@ -104,6 +106,8 @@ export type Pagination =
 
 export type PathParam = "launch" | "wallet" | "token" | "handle";
 
+export type RouteQuoteUnit = QuoteUnit | "none";
+
 export interface RouteContract<T = unknown> {
   readonly pattern: string;
   readonly aliases: readonly string[];
@@ -117,6 +121,8 @@ export interface RouteContract<T = unknown> {
 
   readonly sse?: true;
   readonly units: Units;
+
+  readonly quoteUnit: RouteQuoteUnit;
   readonly audience: "site" | "partner" | "ops";
   readonly body: Decoder<T>;
 }
@@ -141,15 +147,16 @@ const GATED = ["not_ready", "upstream"] as const;
 const LAUNCH_ERR = [...GATED, "unknown_launch"] as const;
 const WALLET_ERR = [...GATED, "bad_query"] as const;
 
-type Spec<T> = Omit<RouteContract<T>, "aliases" | "mount" | "params" | "query" | "page" | "errors" | "gated" | "units" | "audience"> & Partial<RouteContract<T>>;
+type Spec<T> = Omit<RouteContract<T>, "aliases" | "mount" | "params" | "query" | "page" | "errors" | "gated" | "units" | "quoteUnit" | "audience"> & Partial<RouteContract<T>>;
 
 function site<T>(s: Spec<T> & { v2?: boolean }): RouteContract<T> {
   const params = [...s.pattern.matchAll(/<(launch|wallet|token|handle)>/g)].map((m) => m[1] as PathParam);
   const { v2, ...rest } = s;
   const aliases = s.aliases ?? (v2 ? [s.pattern.replace(/^\/floor-amm\//, "/floor-amm/v2/")] : []);
-  return { mount: "chain", query: {}, page: NONE, errors: GATED, gated: true, units: "site", audience: "site", ...rest, params, aliases };
+  return { mount: "chain", query: {}, page: NONE, errors: GATED, gated: true, units: "site", quoteUnit: "raw", audience: "site", ...rest, params, aliases };
 }
-function partner<T>(s: Spec<T>): RouteContract<T> {
+
+function partner<T>(s: Spec<T> & { quoteUnit: RouteQuoteUnit }): RouteContract<T> {
   return { mount: "chain", params: [], query: {}, page: NONE, errors: [...GATED, "bad_query"], gated: true, units: "partner", audience: "partner", aliases: [], ...s };
 }
 
@@ -272,6 +279,7 @@ export const INDEXER_CONTRACT = {
   devTrades: site({ pattern: "/floor-amm/launches/<launch>/dev", v2: true, query: { limit: LIMIT(100, 500) }, page: limit(100, 500), errors: [...LAUNCH_ERR, "bad_query"], body: B.DEV_TRADES }),
 
   burns: site({ pattern: "/floor-amm/launches/<launch>/burns", v2: true, query: { limit: LIMIT(100, 500), before: BEFORE, wallet: { kind: "string", doc: "only this wallet's burns (EVM case-blind; not a wallet on the chain: 400)" } }, page: cursor(100, 500), errors: [...LAUNCH_ERR, "bad_query"], body: B.BURNS }),
+  deals: site({ pattern: "/floor-amm/launches/<launch>/deals", v2: true, errors: LAUNCH_ERR, body: B.DEALS }),
   launchLocks: site({ pattern: "/floor-amm/launches/<launch>/locks", v2: true, errors: LAUNCH_ERR, body: B.LAUNCH_LOCKS }),
   marks: site({
     pattern: "/floor-amm/launches/<launch>/marks",
@@ -315,6 +323,19 @@ export const INDEXER_CONTRACT = {
     errors: [...LAUNCH_ERR, "bad_query"],
     body: B.LAUNCH_TRADED,
   }),
+
+  launchTies: site({
+    pattern: "/floor-amm/launches/<launch>/ties",
+    v2: true,
+    query: {
+      wallets: { kind: "list", doc: "the wallets asked, answered in this order", required: true, min: 1, max: TIES_WALLETS_MAX },
+      at: { kind: "unix", doc: "the second the ties are read around (a person's first buy, or a deal's Accept)", required: true },
+      from: { kind: "unix", doc: "the window's start (absent: at − 7 d)" },
+      to: { kind: "unix", doc: "the window's end, inclusive (absent: at + 7 d)" },
+    },
+    errors: [...LAUNCH_ERR, "bad_query"],
+    body: B.LAUNCH_TIES,
+  }),
   highs: site({
     pattern: "/floor-amm/launches/<launch>/highs",
     v2: true,
@@ -351,6 +372,38 @@ export const INDEXER_CONTRACT = {
     page: limit(CANDLES_MANY_LIMIT_DEFAULT, B.CANDLES_MAX),
     errors: [...GATED, "bad_query"],
     body: B.CANDLES_MANY,
+  }),
+
+  mcap: site({
+    pattern: "/floor-amm/launches/<launch>/mcap",
+    v2: true,
+    query: {
+      interval: { kind: "enum", doc: "the bucket", values: B.MCAP_INTERVALS, default: "1h" },
+      from: { kind: "unix", doc: "first bucket's time, inclusive" },
+      to: { kind: "unix", doc: "last bucket's time, inclusive (absent: the indexed head)" },
+      limit: LIMIT(B.MCAP_PAGE_MAX, B.MCAP_PAGE_MAX),
+      before: { kind: "unix", doc: "a page's next: only buckets starting before it" },
+    },
+    page: cursor(B.MCAP_PAGE_MAX, B.MCAP_PAGE_MAX),
+    errors: [...LAUNCH_ERR, "bad_query"],
+    body: B.MCAP,
+  }),
+
+  held: site({
+    pattern: "/floor-amm/launches/<launch>/held",
+    v2: true,
+    query: {
+      wallets: { kind: "list", doc: "the wallets (EVM case-blind)", required: true, min: 1, max: HELD_WALLETS_MAX },
+      at: { kind: "list", doc: "the times (unix s) to read; not with the series' keys", max: HELD_AT_MAX },
+      interval: { kind: "enum", doc: "the series' bucket", values: B.MCAP_INTERVALS, default: "1h" },
+      from: { kind: "unix", doc: "series: first bucket's time, inclusive" },
+      to: { kind: "unix", doc: "series: last bucket's time, inclusive (absent: the indexed head)" },
+      limit: LIMIT(B.MCAP_PAGE_MAX, B.MCAP_PAGE_MAX),
+      before: { kind: "unix", doc: "series: a page's next: only buckets starting before it" },
+    },
+    page: cursor(B.MCAP_PAGE_MAX, B.MCAP_PAGE_MAX),
+    errors: [...LAUNCH_ERR, "bad_query"],
+    body: B.HELD,
   }),
   candleBundle: site({
     pattern: "/floor-amm/launches/<launch>/candle-bundle",
@@ -413,6 +466,10 @@ export const INDEXER_CONTRACT = {
   walletLocks: site({ pattern: "/floor-amm/wallets/<wallet>/locks", v2: true, query: WALLET_PAGE_KEYS("opaque, launch create order"), page: WALLET_PAGE, errors: WALLET_ERR, body: B.WALLET_LOCKS }),
   claimHistory: site({ pattern: "/floor-amm/wallets/<wallet>/claims", query: WALLET_PAGE_KEYS("opaque, newest first"), page: WALLET_PAGE, errors: WALLET_ERR, body: B.CLAIM_HISTORY }),
   firsts: site({ pattern: "/floor-amm/wallets/<wallet>/firsts", errors: WALLET_ERR, body: B.FIRSTS }),
+
+  walletStats: site({ pattern: "/floor-amm/wallets/<wallet>/stats", v2: true, errors: WALLET_ERR, body: B.WALLET_STATS }),
+
+  cobuys: site({ pattern: "/floor-amm/wallets/<wallet>/cobuys", query: { limit: LIMIT(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX) }, page: limit(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX), errors: WALLET_ERR, body: B.COBUYS }),
   firstsMany: site({ pattern: "/floor-amm/wallets/firsts", query: { wallets: { kind: "list", doc: "the wallets", required: true, min: 1, max: FIRSTS_MAX } }, errors: WALLET_ERR, body: B.FIRSTS_MANY }),
   claimView: site({ pattern: "/floor-amm/claims/<wallet>", query: WALLET_PAGE_KEYS("a page's next: the last row key (l:<launch>, r:<account>, p:<traderRef>, o:<quote>), string order"), page: WALLET_PAGE, errors: [...WALLET_ERR, "bad_query", "no_reader"], body: B.CLAIM_VIEW }),
 
@@ -422,6 +479,18 @@ export const INDEXER_CONTRACT = {
     page: WALLET_PAGE,
     errors: WALLET_ERR,
     body: B.PEOPLE,
+  }),
+
+  referralLaunches: site({
+    pattern: "/floor-amm/referrals/<wallet>/launches",
+    query: {
+      launch: { kind: "string", doc: "only this launch's row (an id or its token)" },
+      limit: { kind: "int", doc: "launches a page", min: 1, max: REFERRAL_LAUNCHES_PAGE_MAX, default: WALLET_PAGE_DEFAULT },
+      cursor: { kind: "string", doc: "a page's next (opaque, launch create order)", max: WALLET_CURSOR_MAX, without: ["launch"] },
+    },
+    page: keyset(WALLET_PAGE_DEFAULT, REFERRAL_LAUNCHES_PAGE_MAX),
+    errors: [...WALLET_ERR, "unknown_launch"],
+    body: B.REFERRAL_LAUNCHES,
   }),
   roles: site({ pattern: "/floor-amm/roles/<wallet>", query: WALLET_PAGE_KEYS("opaque, a page of launches in create order"), page: WALLET_PAGE, errors: WALLET_ERR, body: B.ROLES }),
 
@@ -436,6 +505,7 @@ export const INDEXER_CONTRACT = {
 
   tokenHolders: partner({
     pattern: "/floor-amm/holders/<token>",
+    quoteUnit: "none",
     aliases: ["/holders/<token>"],
     params: ["token"],
     query: { limit: LIMIT(100, 500), offset: { kind: "int", doc: "rows skipped", min: 0, default: 0 } },
@@ -443,12 +513,13 @@ export const INDEXER_CONTRACT = {
     errors: [...GATED, "bad_query", "not_found"],
     body: P.TOKEN_HOLDERS,
   }),
-  dexAsset: partner({ pattern: "/v2/dex/asset", aliases: ["/asset"], query: { id: { kind: "string", doc: "a launch's token, or a quote", required: true } }, errors: [...GATED, "bad_query", "not_found", "not_indexed"], body: P.DEX_ASSET }),
-  dexSummary: partner({ pattern: "/v2/dex/summary", aliases: ["/summary"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "bad_query", "not_found"], body: P.DEX_SUMMARY }),
-  dexPair: partner({ pattern: "/v2/dex/pair", aliases: ["/pair"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "unknown_launch"], body: P.DEX_PAIR }),
-  cgPairs: partner({ pattern: "/v2/coingecko/pairs", aliases: ["/coingecko/pairs"], errors: GATED, body: P.CG_PAIRS }),
-  cgTickers: partner({ pattern: "/v2/coingecko/tickers", aliases: ["/coingecko/tickers"], errors: GATED, body: P.CG_TICKERS }),
+  dexAsset: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/asset", aliases: ["/asset"], query: { id: { kind: "string", doc: "a launch's token, or a quote", required: true } }, errors: [...GATED, "bad_query", "not_found", "not_indexed"], body: P.DEX_ASSET }),
+  dexSummary: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/summary", aliases: ["/summary"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "bad_query", "not_found"], body: P.DEX_SUMMARY }),
+  dexPair: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/pair", aliases: ["/pair"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "unknown_launch"], body: P.DEX_PAIR }),
+  cgPairs: partner({ quoteUnit: "none", pattern: "/v2/coingecko/pairs", aliases: ["/coingecko/pairs"], errors: GATED, body: P.CG_PAIRS }),
+  cgTickers: partner({ quoteUnit: PARTNER_QUOTE_UNIT.coingecko, pattern: "/v2/coingecko/tickers", aliases: ["/coingecko/tickers"], errors: GATED, body: P.CG_TICKERS }),
   cgHistoricalTrades: partner({
+    quoteUnit: PARTNER_QUOTE_UNIT.coingecko,
     pattern: "/v2/coingecko/historical_trades",
     aliases: ["/coingecko/historical_trades", "/historical_trades"],
     query: {
@@ -464,15 +535,16 @@ export const INDEXER_CONTRACT = {
     errors: [...GATED, "bad_query", "not_found", "too_many"],
     body: P.CG_HISTORICAL,
   }),
-  llamaTvl: partner({ pattern: "/v2/defillama/tvl", errors: GATED, body: P.LLAMA_TVL }),
+  llamaTvl: partner({ quoteUnit: PARTNER_QUOTE_UNIT.defillama, pattern: "/v2/defillama/tvl", errors: GATED, body: P.LLAMA_TVL }),
   llamaFees: partner({
+    quoteUnit: PARTNER_QUOTE_UNIT.defillama,
     pattern: "/v2/defillama/fees",
     query: { from: { kind: "unix", doc: "window start, inclusive (with to)" }, to: { kind: "unix", doc: "window end, exclusive (with from)" } },
     page: { kind: "range", from: "from", to: "to" },
     body: P.LLAMA_FEES,
   }),
 
-  health: { pattern: "/health", aliases: [], mount: "root", params: [], query: {}, page: NONE, errors: [], gated: false, units: "site", audience: "ops", body: P.HEALTH },
+  health: { pattern: "/health", aliases: [], mount: "root", params: [], query: {}, page: NONE, errors: [], gated: false, units: "site", quoteUnit: "none", audience: "ops", body: P.HEALTH },
 } as const satisfies Record<string, RouteContract<any>>;
 
 export type RouteName = keyof typeof INDEXER_CONTRACT;
@@ -620,7 +692,7 @@ const ROWS_PRODUCT: Partial<Record<RouteName, { list: string; max: number }>> = 
   candlesMany: { list: "ids", max: CANDLES_MANY_ROWS_MAX },
 };
 
-const TABLE_REQUIRED: ReadonlySet<RouteName> = new Set<RouteName>(["search", "launchLists", "candlesMany", "raiseSeries", "launchTraded"]);
+const TABLE_REQUIRED: ReadonlySet<RouteName> = new Set<RouteName>(["search", "launchLists", "candlesMany", "raiseSeries", "launchTraded", "launchTies"]);
 
 const BOOLS: Readonly<Record<string, boolean>> = { true: true, false: false, 1: true, 0: false };
 

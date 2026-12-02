@@ -118,7 +118,7 @@ export interface LaunchV2Account {
   kAtF: bigint;
   kFloorTokens: bigint;
   kpot: number;
-  padOg: Uint8Array;
+  kKept: Uint8Array;
   creatorRefOgUntil: number[];
 }
 
@@ -154,6 +154,67 @@ export interface DeadMarkAccount {
   bump: number;
   pad: Uint8Array;
   counted: bigint;
+}
+
+export interface DealEscrowAccount {
+  version: number;
+  bump: number;
+  n: number;
+  kind: number;
+  released: number;
+  refunded: number;
+  decimals: number;
+  padFeeBps: number;
+  feeBps: number;
+  cancel: number;
+  padExpiry: Uint8Array;
+  expiry: bigint;
+  openedAt: bigint;
+  launch: string;
+  launcher: string;
+  kol: string;
+  assetMint: string;
+  assetTokenProgram: string;
+  vault: string;
+  ref32: Uint8Array;
+  targets: bigint[];
+  amounts: bigint[];
+  armedAt: bigint[];
+  armedSlot: bigint[];
+  agency: string;
+  volAtLock: bigint;
+  proofEnds: bigint[];
+  proofHash: Uint8Array[];
+  kinds: number[];
+  proof: number[];
+  agencyBps: number;
+  volSrc: number;
+  padSize: Uint8Array;
+}
+
+export interface RefVolumeAccount {
+  launch: string;
+  referrer: string;
+  volume: bigint;
+  bump: number;
+  padSize: Uint8Array;
+}
+
+export interface RefVolumeBookAccount {
+  launch: string;
+  len: number;
+  bump: number;
+  padEntries: Uint8Array;
+  entries: Uint8Array;
+}
+
+export interface SeatAgencyAccount {
+  launch: string;
+  agency: string;
+  agencyBps: number;
+  index: number;
+  bump: number;
+  padSize: Uint8Array;
 }
 
 export interface LaunchCreatedV2EventV2 {
@@ -292,6 +353,10 @@ export const decodeLaunchV2Typed = (d: Uint8Array): LaunchV2Account => decodeAcc
 export const decodeHolderPositionTyped = (d: Uint8Array): HolderPositionAccount => decodeAccountV2("HolderPosition", d) as HolderPositionAccount;
 export const decodeHolderBookTyped = (d: Uint8Array): HolderBookAccount => decodeAccountV2("HolderBook", d) as HolderBookAccount;
 export const decodeDeadMarkTyped = (d: Uint8Array): DeadMarkAccount => decodeAccountV2("DeadMark", d) as DeadMarkAccount;
+export const decodeDealEscrowTyped = (d: Uint8Array): DealEscrowAccount => decodeAccountV2("DealEscrow", d) as DealEscrowAccount;
+export const decodeRefVolumeTyped = (d: Uint8Array): RefVolumeAccount => decodeAccountV2("RefVolume", d) as RefVolumeAccount;
+export const decodeRefVolumeBookTyped = (d: Uint8Array): RefVolumeBookAccount => decodeAccountV2("RefVolumeBook", d) as RefVolumeBookAccount;
+export const decodeSeatAgencyTyped = (d: Uint8Array): SeatAgencyAccount => decodeAccountV2("SeatAgency", d) as SeatAgencyAccount;
 
 export const decodeEventV2Typed = (d: Uint8Array): FloorEventV2Typed | null => decodeEventDataV2(d) as FloorEventV2Typed | null;
 export type { DevBuy, DevBuyRole } from "./devbuy.ts";

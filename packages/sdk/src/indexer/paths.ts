@@ -29,13 +29,17 @@ export const INDEXER_ROUTES = {
   quoteChain: { pattern: "/floor-amm/launches/<launch>/chain", keys: [] },
   devTrades: { pattern: "/floor-amm/launches/<launch>/dev", keys: ["limit"] },
   burns: { pattern: "/floor-amm/launches/<launch>/burns", keys: ["limit", "before", "wallet"] },
+  deals: { pattern: "/floor-amm/launches/<launch>/deals", keys: [] },
   launchLocks: { pattern: "/floor-amm/launches/<launch>/locks", keys: [] },
   marks: { pattern: "/floor-amm/launches/<launch>/marks", keys: ["limit", "before"] },
   price: { pattern: "/floor-amm/launches/<launch>/price", keys: [] },
   raiseSeries: { pattern: "/floor-amm/launches/<launch>/raise-series", keys: ["step", "from", "to"] },
   floorSteps: { pattern: "/floor-amm/launches/<launch>/floor-steps", keys: ["from", "to", "points"] },
   launchTraded: { pattern: "/floor-amm/launches/<launch>/traded", keys: ["wallets"] },
+  launchTies: { pattern: "/floor-amm/launches/<launch>/ties", keys: ["wallets", "at", "from", "to"] },
   highs: { pattern: "/floor-amm/launches/<launch>/highs", keys: ["atLeast", "limit"] },
+  mcap: { pattern: "/floor-amm/launches/<launch>/mcap", keys: ["interval", "from", "to", "limit", "before"] },
+  held: { pattern: "/floor-amm/launches/<launch>/held", keys: ["wallets", "at", "interval", "from", "to", "limit", "before"] },
   candleBundle: { pattern: "/floor-amm/launches/<launch>/candle-bundle", keys: ["intervals", "limit"] },
   candles: { pattern: "/floor-amm/candles", keys: ["launch", "interval", "from", "to", "before", "limit"] },
   candlesMany: { pattern: "/floor-amm/candles/many", keys: ["ids", "interval", "before", "limit"] },
@@ -48,9 +52,12 @@ export const INDEXER_ROUTES = {
   walletLocks: { pattern: "/floor-amm/wallets/<wallet>/locks", keys: ["limit", "cursor"] },
   claimHistory: { pattern: "/floor-amm/wallets/<wallet>/claims", keys: ["limit", "cursor"] },
   firsts: { pattern: "/floor-amm/wallets/<wallet>/firsts", keys: [] },
+  walletStats: { pattern: "/floor-amm/wallets/<wallet>/stats", keys: [] },
+  cobuys: { pattern: "/floor-amm/wallets/<wallet>/cobuys", keys: ["limit"] },
   firstsMany: { pattern: "/floor-amm/wallets/firsts", keys: ["wallets"] },
   claimView: { pattern: "/floor-amm/claims/<wallet>", keys: ["limit", "cursor"] },
   people: { pattern: "/floor-amm/referrals/<wallet>/people", keys: ["limit", "cursor", "person"] },
+  referralLaunches: { pattern: "/floor-amm/referrals/<wallet>/launches", keys: ["launch", "limit", "cursor"] },
   roles: { pattern: "/floor-amm/roles/<wallet>", keys: ["limit", "cursor"] },
   handlePlaces: { pattern: "/floor-amm/handles/<handle>/places", keys: ["limit", "cursor"] },
   traderBoard: { pattern: "/floor-amm/leaderboards/traders", keys: ["window", "limit"] },
@@ -94,9 +101,28 @@ export const TRADED_WALLETS_MAX = 100;
 
 export const POSITION_TOTALS_PAGE_MAX = 100;
 
+export const HELD_WALLETS_MAX = 100;
+export const HELD_AT_MAX = 200;
+
 export const STREAM_STATE_MAX = 16;
 
 export const PEOPLE_PERSON_MAX = 8;
+
+export const TIES_WALLETS_MAX = 100;
+
+export const REFERRAL_LAUNCHES_PAGE_MAX = 100;
+
+export const TIES_WINDOW_S = 7 * 86_400;
+
+export const TIES_ACTIVE_S = 30 * 86_400;
+
+export const TIES_HOLD_DAYS = [7, 30] as const;
+
+export const COBUY_WINDOW_S = 600;
+export const COBUY_MIN_LAUNCHES = 3;
+
+export const COBUYS_PAGE_DEFAULT = 100;
+export const COBUYS_PAGE_MAX = 500;
 
 type QueryValue = string | number | boolean | readonly string[] | undefined | null;
 
@@ -229,10 +255,41 @@ export interface PositionTotalsQuery {
   cursor?: string;
 }
 
+export interface LaunchTiesQuery {
+  wallets: readonly string[];
+  at: number;
+  from?: number;
+  to?: number;
+}
+
+export interface ReferralLaunchesQuery {
+  launch?: string;
+  limit?: number;
+  cursor?: string;
+}
+
 export interface FloorStepsQuery {
   from?: number;
   to?: number;
   points?: number;
+}
+
+export interface McapQuery {
+  interval?: "1h" | "1d";
+  from?: number;
+  to?: number;
+  limit?: number;
+  before?: number;
+}
+
+export interface HeldQuery {
+  wallets: readonly string[];
+  at?: readonly number[];
+  interval?: "1h" | "1d";
+  from?: number;
+  to?: number;
+  limit?: number;
+  before?: number;
 }
 
 export interface StreamQuery {
@@ -294,6 +351,7 @@ export const indexerPath = {
   devTrades: (id: string, q: { limit?: number } = {}): string => launchPath(id, `/dev${query({ limit: q.limit })}`),
 
   burns: (id: string, q: Page & { wallet?: string } = {}): string => launchPath(id, `/burns${query({ limit: q.limit, before: q.before, wallet: q.wallet })}`),
+  deals: (id: string): string => launchPath(id, "/deals"),
   launchLocks: (id: string): string => launchPath(id, "/locks"),
   marks: (id: string, q: Page = {}): string => launchPath(id, `/marks${query({ limit: q.limit, before: q.before })}`),
   price: (id: string): string => launchPath(id, "/price"),
@@ -305,9 +363,23 @@ export const indexerPath = {
     return launchPath(id, `/traded${query({ wallets })}`);
   },
 
+  launchTies: (id: string, q: LaunchTiesQuery): string => {
+    if (q.wallets.length === 0 || q.wallets.length > TIES_WALLETS_MAX) throw new RangeError(`1..${TIES_WALLETS_MAX} wallets`);
+    if (q.from !== undefined && q.to !== undefined && q.from > q.to) throw new RangeError("from > to");
+    return launchPath(id, `/ties${query({ wallets: q.wallets, at: q.at, from: q.from, to: q.to })}`);
+  },
+
   highs: (id: string, q: { atLeast?: bigint | string; limit?: number } = {}): string => launchPath(id, `/highs${query({ atLeast: q.atLeast === undefined ? undefined : String(q.atLeast), limit: q.limit })}`),
 
   candleBundle: (id: string, q: { intervals?: readonly string[]; limit?: number } = {}): string => launchPath(id, `/candle-bundle${query({ intervals: q.intervals?.length ? q.intervals : undefined, limit: q.limit })}`),
+  mcap: (id: string, q: McapQuery = {}): string => launchPath(id, `/mcap${query({ interval: q.interval, from: q.from, to: q.to, limit: q.limit, before: q.before })}`),
+  held: (id: string, q: HeldQuery): string => {
+    if (q.wallets.length === 0 || q.wallets.length > HELD_WALLETS_MAX) throw new RangeError(`1..${HELD_WALLETS_MAX} wallets`);
+    if (q.at !== undefined) {
+      if (q.at.length === 0 || q.at.length > HELD_AT_MAX) throw new RangeError(`1..${HELD_AT_MAX} times`);
+    }
+    return launchPath(id, `/held${query({ wallets: q.wallets.join(","), at: q.at?.join(","), interval: q.interval, from: q.from, to: q.to, limit: q.limit, before: q.before })}`);
+  },
   candles: (q: CandlesQuery): string => {
     if (q.before !== undefined && (q.from !== undefined || q.to !== undefined)) throw new RangeError("before cannot be given with from / to");
     if (q.limit !== undefined && q.before === undefined) throw new RangeError("limit is read only with before");
@@ -330,6 +402,9 @@ export const indexerPath = {
 
   claimHistory: (w: string, q: WalletPage = {}): string => walletPath(w, `/claims${query({ limit: q.limit, cursor: q.cursor })}`),
   firsts: (w: string): string => walletPath(w, "/firsts"),
+  walletStats: (w: string): string => walletPath(w, "/stats"),
+
+  cobuys: (w: string, q: { limit?: number } = {}): string => walletPath(w, `/cobuys${query({ limit: q.limit })}`),
   firstsMany: (wallets: readonly string[]): string => {
     if (wallets.length === 0 || wallets.length > FIRSTS_MAX) throw new RangeError(`1..${FIRSTS_MAX} wallets`);
     return `/floor-amm/wallets/firsts${query({ wallets })}`;
@@ -345,6 +420,8 @@ export const indexerPath = {
     }
     return `/floor-amm/referrals/${seg(w)}/people${query({ limit: q.limit, cursor: q.cursor, person: q.person })}`;
   },
+
+  referralLaunches: (w: string, q: ReferralLaunchesQuery = {}): string => `/floor-amm/referrals/${seg(w)}/launches${query({ launch: q.launch, limit: q.limit, cursor: q.cursor })}`,
 
   roles: (w: string, q: WalletPage = {}): string => `/floor-amm/roles/${seg(w)}${query({ limit: q.limit, cursor: q.cursor })}`,
   handlePlaces: (handle: string, q: WalletPage = {}): string => `/floor-amm/handles/${seg(handle)}/places${query({ limit: q.limit, cursor: q.cursor })}`,

@@ -2,6 +2,149 @@
 
 All notable changes to `@floorlaunchpad/sdk`. The version follows semver; while the major number is 0, a minor bump may rename or remove an export and a patch bump never does.
 
+## 0.8.1
+
+FloorRouter is the any-coin path on EVM, and the SDK books its instances. Nothing in the program changes; use it against the same
+program as 0.8.0. The FloorZap book stays (the zaps stay on chain and past trades still read), but FloorZap is retired from the
+FLOOR site.
+
+Timelock:
+
+The upgrade timelock is on its first step: a 1-hour delay between scheduling an upgrade and running it. It stays at 1 hour for 3 days, then moves to 6 hours for a week, then to 1 day, then to 1 week. The dates are not set yet.
+
+| Step | Upgrade delay |
+|---|---|
+| 1 | 1 hour |
+| 2 | 6 hours |
+| 3 | 1 day |
+| 4 | 1 week |
+
+Added:
+
+- `FLOOR_ROUTER_ADDRESSES` (`@floorlaunchpad/sdk/evm/chains`): the FloorRouter instances per chain per DEX slot, both builds. The
+  earlier build is live; the build that trades for its caller is marked `forCaller: true` and is deployed after each chain's
+  FloorAmm upgrade (read the code at the address first). `floorRouterAddressV2({ deployer, slot })` derives an instance
+  (`FloorRouterDeployer.instanceOf(slot)`); the newer build's instances are derived from `FLOOR_ROUTER_DEPLOYER_FOR`, never
+  hard-coded. `FLOOR_ROUTER_DEPLOYER_EARLIER` names the earlier deployer.
+- `ownProofOf(tradeLogIndex, proofs)` and `routedPerson` (`@floorlaunchpad/sdk/v2/devbuy`): the person a routed `Trade` is for,
+  read from the first `Sold` / `Bought` / `Zapped` after it in the same transaction. `devBuyFromTrade` takes it as `ctx.own` and
+  `memberSoldFromTrade` as a fifth argument, so a pass-through hop of a multi-hop route is the router's, not the caller's: a
+  creator or member is no longer badged for a launch they never held.
+- `@floorlaunchpad/sdk/evm/venues`: `VENUE_LEGS` (15 proven DEX legs), `dexEdgeQuoter(row, reads)` (V2 `getAmountsOut` and every venue quoter, host-free), `bestVenueHop`, `venueLegData`, `dexSwapData`, `uniswapLegData`, `legMinOut`, `UNISWAP_V3_QUOTER`.
+- `bestEdgeQuoter(quoters)` in the routing core (`route/quote.ts`): every quoter is asked at once, a failure or zero is skipped, the largest out wins, ties go to the earliest.
+- The Cushion always has a slot. When the book is full, `relayPots` merges the closest used segments (same pot first, value-safe pairs first) and re-sells a merged part on one constant-product curve; K's piece is split at the price with C laid right under it; C's tail goes down toward the floor when slots run out.
+- `kKept` on the book (bit i = segment i is a kept part K owns), length-tolerant: `kKept` is 0 on an old view or old pad. Solana reads it from `LaunchV2.k_kept` (formerly `pad_og`); the EVM decoder reads an optional extra tuple word.
+- New exports: `relayBook` (the one-time heal at the upgrade), `worthLaying`, `ROOM_MIN_SHARE_LOG2`, `isK`, `kKeptOf`. `Relay` gains `merges`, `tiers`, `tail`.
+- Needs the upgraded program on each chain: the walk is exact against an old program for one trade, but multi-trade simulation follows the new relay.
+- A re-lay near f never throws; C's tail with no K money is cut to the token cap instead of dropped.
+- `HolderIndexRolled` is emitted on every trade that steps the holder index (EVM topic changed: carry is `uint128`); the SDK ABI carries the new topic.
+- Indexer launch body: `teamSlot` per-place `shareBps`, `owed`, `claimed`, `teamBuy`, `teamBuyLocked`, `unlockAt`; the SDK `teamSlot` decoder reads them as optional fields.
+- Indexer stream: `claim` and `burn` frames.
+
+Changed:
+
+- Base's Coinbase tokenized stocks are listed quotes, no longer `deferred`: `quotesOf("base")` returns them without
+  `withDeferred`. ANTc (`0xb20000000000000000000016e38fd364d271ba28`, 8 decimals) joins them, eleven in all.
+- `buyHookNative` (the Squid native buy hook) moves to FloorRouter: its postHook is `FullNativeBalance FloorRouter.buy({ tokenIn: native, amountIn: 0, path, swapData, minQuoteIn, minTokensOut, to: user, deadline })` at the chain's `forCaller` router, with the native and quote refunds passed on to the user as before. It takes `router` (not `zap`), an optional multi-hop `path` and one `minTokensOut` a hop, and refuses an earlier-build router (`BAD_ROUTER`) and a path that does not end at the launch (`BAD_PATH`). `squidRouterFor(chainId, slot)` returns the booked router; `SQUID_GAS.zapBuy` is `SQUID_GAS.routerBuy`. ERC-20 buys and the sell preHook are unchanged.
+- `FLOOR_ZAP_ADDRESSES` is marked retired from the site in its comment; the book is unchanged.
+- The generated ABI selectors and `interface.gen.ts` are regenerated (the FloorAmm `…For` functions).
+- The README and `docs/aggregator.md` teach FloorRouter (`buy` / `sell` / `swap`) as the any-coin path on EVM; `zapSwapData` stays as
+  the DEX-leg encoder both use.
+
+## 0.8.0
+
+Added the reprice rule, the one rule every tool uses to decide which registry rows of a tokenized stock need their price
+and create fee set again, and three indexer reads about the wallets around a launch. Nothing in the program changes; use it
+against the same program as 0.7.0. 0.7.1 was not published: 0.8.0 is the first release after 0.7.0 and carries every change
+listed under 0.7.1 below.
+
+Added:
+
+- Solana Office buy / sell from reads (`v2OfficeTrade`, `src/v2/office-trade.ts`): `officeLaunchAccounts` (a `LaunchV2` account → the whole `OfficeLaunchAccounts` for a buy and for a sell, plus a hooked quote's six extras), `readOfficeTrade` (fetch callback → the Office, its positions as the value block, the launch accounts), `officeBuyFromRead` / `officeSellFromRead`, `isHookedQuoteMint`. No encoding change.
+- Office reads, both chains, one shape (`v2OfficeRead`, `src/v2/office-read.ts`): `decodeOfficeView` (EVM `officeOf`, typed from the generated ABI; exact),
+  `decodeOffice` (the Solana `Office` account, exact: 8 + 960 + 64 × slots bytes, the member and merge-in-flight fields of the paged merge), `officeAddress`,
+  and `readOffice` / `readOfficeView` returning `OfficeRead` (V's inputs, cash, units, each member's units and Spending Share, the cap, the merge state).
+  `decodeOfficeMemberOf` and `decodeOfficeValue` (the two other Office reads the SDK builds) are re-exported there.
+  Held against real prints: `test/fixtures/solana/office_accounts.json` (the program's own structs), `test/fixtures/evm/office_view.json` (the FloorAmm hop).
+- `@floorlaunchpad/sdk/reprice` (also `reprice` on the root entry). `repriceRows({ quotes, prices, sources, read,
+  multiplier, feeUsdCents, keyOf })` takes a fresh price per RAW whole token for each stock and the chain's registry row
+  (passed in by `read`; nothing here reads a network or signs) and returns `{ update, skipped }`. A row is in `update` when
+  its price or its create fee is more than 2 % (`minDriftBps` 200) from the fresh reading; each update carries the new
+  `usd_cents_x64`, the new `create_fee` (base units, rounded up) and the row's `enabled`, unchanged. A move over 25 %
+  (`maxMoveBps` 2500) is planned only when the token's share multiplier explains it (`basis: "multiplier"`, within
+  `explainBps` 1500) or when Pyth and CoinGecko both priced it and agree within 3 % (`basis: "two sources"`, `agreeBps`
+  300; `twoSourcesAgree`). Anything else is in `skipped` with the reason, for a person to check. One source alone never
+  carries a big move.
+- Indexer: three reads about the wallets around a launch. Each needs an indexer on this build; an older one answers
+  `unknown route`.
+  - `GET /floor-amm/launches/<launch>/ties` (`INDEXER_CONTRACT.launchTies`, `indexerPath.launchTies`, `readLaunchTies`,
+    decoder `LAUNCH_TIES`, query `LaunchTiesQuery`): 1 to `TIES_WALLETS_MAX` (100) wallets read around a time `at`, in a
+    window of `TIES_WINDOW_S` (7 days) either side unless `from` / `to` are given, with the chain's base rate in that window.
+    Per wallet: active or not (a trade in the 30 days before), on the Team Slot or not, its first buy and how far it was
+    from `at`, its buys and sells in the window, and what it held at `TIES_HOLD_DAYS` (7 and 30 days) after `at`; plus
+    the chain's base rate (active wallets, how many bought).
+  - `GET /floor-amm/wallets/<wallet>/cobuys` (`cobuys`, `readCobuys`, `COBUYS`): the wallets that bought the same launch
+    within `COBUY_WINDOW_S` (600 s) of this wallet's buys, on at least `COBUY_MIN_LAUNCHES` (3) launches, most launches first;
+    `limit` up to `COBUYS_PAGE_MAX` (500).
+  - `GET /floor-amm/referrals/<wallet>/launches` (`referralLaunches`, `readReferralLaunches`, `REFERRAL_LAUNCHES`, query
+    `ReferralLaunchesQuery`): the launches the wallet's referred people bought, in create order, a page of up to
+    `REFERRAL_LAUNCHES_PAGE_MAX` (100) with `cursor`, or one launch's row with `launch`; each row has what the launch's
+    trades paid the referrer by tier (`TIE_EARNED`).
+- `noteScaledUi` takes an optional fourth argument, `lastReadS`, the time of the previous read, so a backdated multiplier
+  change is dated after it. Calls with three arguments behave as before.
+- The unit helpers it uses: `usdToCentsX64` (a decimal USD string → US cents per raw whole token, Q64.64), `createFeeFor`
+  (the create fee in quote base units, rounded up), `moveBps`, `centsX64ToUsd`, `skippedTally`, `REPRICE_DEFAULTS`,
+  `REPRICE_WAD`.
+
+No export removed or renamed, no signature changed.
+
+## 0.7.1
+
+The approved quote lists lose every tokenized stock that cannot trade. Added: one indexer read, a listed stock's fresh
+price before a create, and the display-scaled quote helper. Nothing in the program changes; use it against the same
+program as 0.7.0.
+
+Changed:
+
+- The quote lists (`CHAIN_ROWS`, `quotesOf`, `findQuote`, `quoteDecimals`) no longer hold the 3,510 stocks with no route:
+  Solana 998, Ethereum 401, BNB Chain 424, Arbitrum 1,488, Robinhood Chain 160, HyperEVM 28, Elysium 11. A stock stays
+  only when it reaches the chain's native coin or a stable within 3 hops through pools of at least $50,000 each, or an
+  aggregator sells $10,000 of it for at least $7,143, as measured before this cut. Left listed: Solana 28, Ethereum 48,
+  BNB Chain 26, Robinhood Chain 43, HyperEVM 5, Arbitrum and Elysium none; Base's 10 stay `deferred` (returned only with
+  `withDeferred`). The removed rows are gone, not `deferred`: `findQuote` returns `undefined` for one and
+  `quoteDecimals` throws, so read an existing launch's quote decimals from the chain or the indexer's launch rows
+  (`quoteDecimals`), not from these lists.
+- The program still lists these stocks: the indexer's `quotes` route (`readQuotes`) and the program's registry serve
+  every quote the chain holds, with its `enabled` flag. To offer only the quotes that can trade, keep the ones in
+  `quotesOf`.
+
+Added:
+
+- Indexer: the route `GET /floor-amm/wallets/<wallet>/stats` (`INDEXER_CONTRACT.walletStats`, `indexerPath.walletStats`,
+  reader `walletStats`, `readWalletStats`, decoder `WALLET_STATS`, type `WalletStats`): one wallet's lifetime figures as a
+  trader, a Team Slot member (its own part of each Team Buy too), a creator and a referrer. Money comes as exact base
+  units per quote plus USD at each row's time (`STATS_MONEY`: `byQuote`, `usd`, `usdMissing`); `owed` fields are the
+  claim reader's, null on a chain without one. Needs an indexer on this build: an older one answers `unknown route`.
+
+- `@floorlaunchpad/sdk/stockRefresh`: the price updater writes a listed stock's registry price only when asked, at most once
+  in 12 h per stock. The ask needs a secret, which floor.supply's route `POST /api/quote-refresh` holds. Before a create
+  on a stock quote, call `refreshStockPrice({ chain, quote, entry, readEntry })` (it reads no quote list; the route
+  answers `not_stock` for any other quote). When the row is older
+  than 12 h (`STOCK_FRESH_S`), it asks the route (`askStockRefresh`, `STOCK_REFRESH_URL`; pass `url`, `fetch` or your own
+  `ask`). After a `written` answer it reads the row every 3 s, for at most 45 s, until the row moves. It returns `entry`,
+  the row to size the create with, plus `status` and `moved`. It never throws and applies no age rule: pass
+  `{ entry, now }` as a create builder's `registry` (the 24 h rule) or apply your own. The route is rate-limited per caller
+  (3 calls, then one every 20 s). A `written` answer can take up to 90 s.
+- `@floorlaunchpad/sdk/scaledUi`: a Solana xStock (Token-2022 scaled UI amount) or a Robinhood stock (ERC-8056
+  `uiMultiplier()`) shows users raw × a multiplier (NFLXx: 10). The programs, the registry and every SDK amount count raw
+  tokens. `decodeScaledUiConfig` (a mint's data) and `decodeUiMultiplier` (an `eth_call` of `UI_MULTIPLIER_SELECTOR`)
+  read the multiplier. `multiplierAt` and `multiplierIn` give the one in force at a time. `quoteToDisplayed` and
+  `quoteToRaw` convert an amount for display and back; send the program raw amounts only.
+- The indexer contract: every route states `quoteUnit` (`raw`, `displayed` or `none`). CoinGecko's tickers and historical
+  trades count a scaled quote per displayed token; every other route counts raw.
+
+No export removed or renamed, no signature changed.
+
 ## 0.7.0
 
 The referral rates change, and up to 100 referrers a chain can be OG Users, paid more for a while. This version splits a

@@ -96,6 +96,64 @@ function withBookedZaps(key: ChainKey, rows: readonly ZapRouterSpec[]): ZapRoute
   return rows.map((row) => ({ ...row, zap: book[row.slot] ?? null }));
 }
 
+const ROUTER_PROXY_INITCODE = "0x67363d3d37363d34f03d5260086018f3";
+
+export function floorRouterAddressV2(p: { deployer: string; slot: string }): string {
+  let slot32 = new Uint8Array(32);
+  if (/^0x[0-9a-fA-F]{64}$/.test(p.slot)) slot32 = hexToBytes(p.slot);
+  else {
+    const name = new TextEncoder().encode(p.slot);
+    if (name.length === 0 || name.length > 32) throw new RangeError("a slot name is 1 to 32 bytes");
+    slot32.set(name);
+  }
+  const proxySalt = bytesToHex(keccak256(encodeAbi(["string", "bytes32"], ["floor-router.v1.FloorRouter", bytesToHex(slot32)])));
+  const proxy = create2Address({ deployer: p.deployer, salt: proxySalt, initCode: ROUTER_PROXY_INITCODE });
+  return checksumAddress(bytesToHex(keccak256(hexToBytes("0xd694" + proxy.slice(2) + "01")).slice(12)));
+}
+
+export const FLOOR_ROUTER_DEPLOYER_EARLIER = "0x3e70158e54E91d2984c0F3B66ce2cE730d1E0e11";
+
+export const FLOOR_ROUTER_DEPLOYER_FOR = "0xF100d298F684d86612c06484dFcdF67Be50FBe54";
+
+export const FLOOR_ROUTER_SLOTS_FOR: Readonly<Record<string, string>> = {
+  "uniswap-ur": "0x756e69737761702d757200000000000000000000000000000000000001ad3b9e",
+  "aerodrome-ur": "0x6165726f64726f6d652d75720000000000000000000000000000000005132a9d",
+  "pancake-ur": "0x70616e63616b652d7572000000000000000000000000000000000000009e7fe0",
+  prjx: "0x70726a7800000000000000000000000000000000000000000000000001e7f80d",
+  nest: "0x6e65737400000000000000000000000000000000000000000000000002201db1",
+  "ramses-ur": "0x72616d7365732d7572000000000000000000000000000000000000000186a9db",
+  hyperswap: "0x6879706572737761700000000000000000000000000000000000000004539830",
+};
+
+const ROUTER_EARLIER: Readonly<Record<string, string>> = {
+  "aerodrome-ur": "0xc662617d009fded9ea074ba9e4fafdccffbb7e12",
+  "uniswap-ur": "0xb7acc822eb51226277b1ac3814e90ba6c71fcfde",
+  "pancake-ur": "0xd862571b9027df6dfadda6c17786d70329e26982",
+  prjx: "0x34c41c05ed27fc8ab0ac21c74c1d4640756563e7",
+  nest: "0x58da2a3f4ee02373c2ff130914aa99d987917c8a",
+  "ramses-ur": "0x119265957bcadc4ee9c2aaec01008cd9d018c293",
+  hyperswap: "0x8c2b426b19456d6a15e607c9063544df6a33d119",
+};
+
+export interface FloorRouterInstance {
+  slot: string;
+  address: string;
+
+  forCaller: boolean;
+
+  deployer: string;
+}
+
+const routerBook = (key: ChainKey): FloorRouterInstance[] =>
+  Object.keys(FLOOR_ZAP_ADDRESSES[key]).flatMap((slot) => [
+    { slot, address: strict(ROUTER_EARLIER[slot]!), forCaller: false, deployer: FLOOR_ROUTER_DEPLOYER_EARLIER },
+    { slot, address: floorRouterAddressV2({ deployer: FLOOR_ROUTER_DEPLOYER_FOR, slot: FLOOR_ROUTER_SLOTS_FOR[slot]! }), forCaller: true, deployer: FLOOR_ROUTER_DEPLOYER_FOR },
+  ]);
+
+export const FLOOR_ROUTER_ADDRESSES: Readonly<Record<ChainKey, readonly FloorRouterInstance[]>> = Object.fromEntries(
+  (Object.keys(FLOOR_ZAP_ADDRESSES) as ChainKey[]).map((k) => [k, routerBook(k)]),
+) as Record<ChainKey, readonly FloorRouterInstance[]>;
+
 const UNISWAP_UR = "uniswap-ur";
 
 const ROUTES: Record<ChainKey, Omit<EvmChain, "key" | "chainId" | "name" | "nativeSymbol">> = {

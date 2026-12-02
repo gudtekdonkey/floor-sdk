@@ -15,7 +15,11 @@ export const SLOT_MEMBER: Layout = [
   ["requested", "u64"],
   ["earned", "u64"],
   ["withdrawn", "u64"],
-  ["reserved", "bytes:8"],
+
+  ["deal_fee_bps", "u16"],
+
+  ["agency_bps", "u16"],
+  ["reserved", "bytes:4"],
 ];
 
 export const CONFIG: Layout = [
@@ -23,7 +27,9 @@ export const CONFIG: Layout = [
   ["bump", "u8"],
   ["create_paused", "u8"],
   ["next_preset_id", "u8"],
-  ["pad0", "bytes:4"],
+
+  ["deal_fee_cap_bps", "u16"],
+  ["pad0", "bytes:2"],
   ["authority", "pubkey"],
   ["pending_authority", "pubkey"],
   ["timelock", "pubkey"],

@@ -91,7 +91,13 @@ export const SOLANA_ERROR_NAMES = [
   "GenesisDustNotYet", "GenesisConvertCapped", "GenesisPriceStale", "GenesisConvertSlippage", "GenesisSolNotConverted",
   "GenesisWagmiWrongState", "GenesisWagmiNoPreset", "GenesisWagmiQuoteNotListed", "HolderDestNotSet", "NotTeamMember",
   "BurnTooLarge", "NothingToSettle", "HolderPositionExists", "HolderPositionNotEmpty", "HolderBookMismatch", "DeadAccountNotDead",
-  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull",
+  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull", "DealFeeOverCap", "DealFeeFixed",
+  "DealEscrowSteps", "DealEscrowExpiry", "DealEscrowTarget", "DealEscrowNotArmed", "DealEscrowTooSoon", "DealEscrowDone", "DealEscrowExpired", "DealEscrowNotExpired", "DealEscrowFunding", "DealEscrowNotParty",
+  "DealEscrowAgency", "DealEscrowProofNotRequired", "DealEscrowProofState", "DealEscrowWindowClosed", "DealEscrowNoObjectionLeft", "DealEscrowNotProven", "DealEscrowVersion",
+
+  "RefVolumeBookFull",
+
+  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge",
 ] as const;
 
 export const SOLANA_ERROR_BASE = 6000;
@@ -106,6 +112,12 @@ const EXACT: Readonly<Record<string, FloorErrorCode>> = {
   HolderPositionExists: "BadAccount", HolderPositionNotEmpty: "BadAccount", UnknownLaunch: "BadAccount",
   QuoteNotListed: "QuoteNotListed", QuoteDisabled: "QuoteNotListed", QuoteListed: "QuoteNotListed", QuoteRowCannotOpen: "QuoteNotListed",
   QuoteTransferShort: "TransferFailed", NativeTransferFailed: "TransferFailed", SwapFailed: "TransferFailed", Reentrancy: "TransferFailed",
+
+  OfficeNotMember: "NotAuthorized", OfficeNotController: "NotAuthorized", OfficeNotSeller: "NotAuthorized", OfficeControllerLeaves: "Locked", OfficeMergeLocked: "Locked",
+  OfficeFull: "BadArgument", OfficeAlreadyMember: "BadArgument", OfficeShareSum: "BadArgument", OfficeOverShare: "BadArgument", OfficeNoCash: "BadArgument",
+  OfficePositions: "BadArgument", OfficeZeroAmount: "BadArgument", OfficeZeroUnits: "BadArgument", OfficeZeroValue: "BadArgument", OfficeNotHeld: "BadArgument",
+  OfficeMergeSize: "BadArgument", OfficeNotMergeable: "BadArgument", OfficeMergeMismatch: "BadArgument", OfficeWrongQuote: "BadArgument", OfficeExists: "BadArgument", OfficeNoMerge: "BadArgument",
+  OfficeSlippage: "SlippageExceeded", OfficeOverflow: "Overflow",
   CreatesPaused: "CreatesPaused",
   PresetInvalid: "PresetUnavailable", PresetIdNotNext: "PresetUnavailable", PresetDeleted: "PresetUnavailable", PresetDisabled: "PresetUnavailable",
   PresetUnchecked: "PresetUnavailable", RowTooManyRanges: "PresetUnavailable", RowNotFeasible: "PresetUnavailable",
@@ -114,6 +126,13 @@ const EXACT: Readonly<Record<string, FloorErrorCode>> = {
   OverOwed: "OverOwed", ClaimsShort: "OverOwed", UnknownClaimType: "UnknownClaimType",
   TeamSlotRateOverMax: "TeamSlot", TeamSlotFull: "TeamSlot", TeamSlotPaid: "TeamSlot", TeamSlotExists: "TeamSlot", TeamSlotNoRequest: "TeamSlot",
   NotPendingHandle: "TeamSlot", BadMember: "TeamSlot", HandleAlreadyBound: "TeamSlot",
+  DealFeeOverCap: "TeamSlot", DealFeeFixed: "TeamSlot",
+  DealEscrowSteps: "BadArgument", DealEscrowExpiry: "BadArgument", DealEscrowFunding: "TransferFailed",
+  DealEscrowTarget: "Locked", DealEscrowNotArmed: "Locked", DealEscrowTooSoon: "Locked", DealEscrowNotExpired: "Locked",
+  DealEscrowDone: "NothingToDo", DealEscrowExpired: "DeadlineExpired", DealEscrowNotParty: "NotAuthorized",
+
+  DealEscrowAgency: "BadArgument", DealEscrowProofNotRequired: "BadArgument", DealEscrowVersion: "BadArgument", RefVolumeBookFull: "BadArgument",
+  DealEscrowProofState: "Locked", DealEscrowNotProven: "Locked", DealEscrowWindowClosed: "DeadlineExpired", DealEscrowNoObjectionLeft: "NothingToDo",
   TraderRefMismatch: "Referral", TraderRefSet: "Referral", OgFull: "Referral", BadReferralSig: "Referral", BadSignature: "Referral", ReferralSigExpired: "Referral",
   BurnTooLarge: "BurnTooLarge", PageFull: "PageFull",
   NotAuthority: "NotAuthorized", NotUpgradeAuthority: "NotAuthorized", NotPriceUpdater: "NotAuthorized", RoleNotHeld: "NotAuthorized",
