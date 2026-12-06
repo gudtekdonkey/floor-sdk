@@ -24,7 +24,8 @@ Node 22.18 or newer. The package ships compiled JavaScript in `dist/` with the t
 
 | You are | Start here |
 |---|---|
-| An aggregator or router | [docs/aggregator.md](docs/aggregator.md): find a route, quote it, build the Solana instructions or the EVM call; on EVM, any coin in or out through `FloorRouter` (`buy` / `sell` / `swap`, both builds booked in `FLOOR_ROUTER_ADDRESSES`) |
+| An aggregator or router | [docs/aggregator.md](docs/aggregator.md): find a route, quote it, build the Solana instructions or the EVM call; on EVM, any coin in or out through `FloorRouter` (`buy` / `sell` / `sellWithPermit` / `swap`): use the newer build (`forCaller: true` in `FLOOR_ROUTER_ADDRESSES`) |
+| Anyone who routes through FloorRouter on EVM, or reads its trades | [docs/router.md](docs/router.md): which build to call and its address, what `Trade.trader` and `Trade.recipient` name for each call shape, the person behind a routed trade |
 | A wallet | [docs/wallet.md](docs/wallet.md): decode what a transaction does, read errors, build a claim |
 | A bot or indexer | [docs/bot.md](docs/bot.md): read launches, follow the stream, decode logs |
 | Anyone paging an indexer list | [docs/cursor-pages.md](docs/cursor-pages.md): which key each route pages by, the defaults and the limits |

@@ -10,7 +10,7 @@ export * from "./governance.ts";
 export * from "./quote-entry.ts";
 export * from "./price.ts";
 
-export { defaultClaimValue, pushChildMin, pushEach, childEach } from "./gas.ts";
+export { defaultClaimValue, pushChildMin, pushEach, childEach, fanEach, factoryGas, bindHandleMinValue, defaultBindHandleValue } from "./gas.ts";
 export * from "./book.ts";
 export * from "./book-check.ts";
 export * from "./wallet.ts";

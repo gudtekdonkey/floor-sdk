@@ -6,22 +6,23 @@ import type { Head, Launch, StreamTrade } from "./bodies.ts";
 import { indexerPath } from "./paths.ts";
 import type { StreamQuery } from "./paths.ts";
 
-const HELLO = object({ head: HEAD, window: int, oldest: nullable(str), epoch: optional(str) });
+const HELLO = object({ head: HEAD, window: int, oldest: nullable(str), epoch: optional(str), resetGen: optional(int) });
 const HEAD_SEEN = object({ block: int, age: int });
 const LAUNCH_FRAME = object({ launch: LIVE_LAUNCH });
 const STATE = object({ launch: str, mint: str, block: int, ts: nullable(int), seq: int, prev: unknown, state: LIVE_LAUNCH });
 const REORG = object({ block: int, rollbacks: int });
-const RESET = object({ reason: str, head: HEAD });
+const RESET = object({ reason: str, head: HEAD, resetGen: optional(int) });
 
 export type StreamFrame =
-  | { event: "hello"; data: { head: Head; window: number; oldest: string | null; epoch?: string } }
+  | { event: "hello"; data: { head: Head; window: number; oldest: string | null; epoch?: string; resetGen?: number } }
   | { event: "head"; data: { block: number; age: number } }
   | { event: "trade"; id: string; data: StreamTrade }
   | { event: "launch"; data: { launch: Launch } }
   | { event: "launchGone"; data: { launch: string; gone: true } }
   | { event: "state"; data: { launch: string; mint: string; block: number; ts: number | null; seq: number; state: Launch } }
   | { event: "reorg"; data: { block: number; rollbacks: number } }
-  | { event: "reset"; data: { reason: string; head: Head } }
+
+  | { event: "reset"; id?: string; data: { reason: string; head: Head; resetGen?: number } }
   | { event: "comment"; text: string };
 
 export function streamPath(q: StreamQuery = {}): string {
@@ -49,7 +50,7 @@ export function decodeStreamFrame(event: string, data: unknown, id?: string): St
     case "reorg":
       return { event, data: decode(REORG, data) };
     case "reset":
-      return { event, data: decode(RESET, data) };
+      return id === undefined ? { event, data: decode(RESET, data) } : { event, id, data: decode(RESET, data) };
     default:
       return null;
   }

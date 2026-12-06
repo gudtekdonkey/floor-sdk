@@ -303,7 +303,7 @@ function pieceTokens(g: RelaySeg): bigint {
   return g.money === 0n ? 0n : ov(tokensBetween(ov(liquidityForMoney(g.lo, g.hi, g.money)), g.lo, g.hi, UP));
 }
 
-function kPiece(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
+export function kPiece(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
   try {
     return kPieceIn(sqrtF, top, left, cap);
   } catch (e) {
@@ -319,14 +319,38 @@ function kPieceIn(sqrtF: Sqrt, top: Sqrt, left: bigint, cap: bigint): RelaySeg {
   const t = pieceTokens(s0);
   if (t <= cap) return s0;
   let l2 = ov(mulDiv(left, cap, t, DOWN));
+
+  let bad = left;
   for (let k = 0; k <= CUT_NUDGES; k++) {
     if (l2 === 0n) break;
     const s1 = absorb(sqrtF, top, l2);
     if (pieceTokens(s1) <= cap) return s1;
+    bad = l2;
     l2--;
   }
-  return none;
+  return kPieceSearch(sqrtF, top, bad, cap);
 }
+
+function kPieceSearch(sqrtF: Sqrt, top: Sqrt, bad: bigint, cap: bigint): RelaySeg {
+  const none: RelaySeg = { lo: 0n, hi: 0n, money: 0n, fIn: 0n };
+  const d = top - sqrtF;
+  let l = ov(liquidityForTokens(sqrtF, top, cap));
+  let nudges = 0;
+  while (l > 0n && ov(tokensBetween(l, sqrtF, top, UP)) > cap) {
+    if (nudges === CUT_NUDGES) return none;
+    l--;
+    nudges++;
+  }
+  if (l === 0n) return none;
+  const money = ov(moneyBetween(ov(addU128(l, 1n)), sqrtF, top, UP)) - 1n;
+  const m0 = ov(mulDiv(ov(addU128(money, 1n)), d, top, UP)) - 1n;
+  const m = m0 < bad - 1n ? m0 : bad - 1n;
+  const s = absorb(sqrtF, top, m);
+  if (s.money === 0n || pieceTokens(s) > cap) return none;
+  return s;
+}
+
+const addU128 = (a: bigint, b: bigint): bigint | null => (a + b > U128_MAX ? null : a + b);
 
 export const ROOM_MIN_SHARE_LOG2 = 20n;
 

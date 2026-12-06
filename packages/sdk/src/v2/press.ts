@@ -77,6 +77,19 @@ function sellTokens(tokensIn: bigint): bigint {
 export function sellPermitTypedData(p: {
   chainId: number; token: string; tokenName: string; floorAmm: string; owner: string; tokensIn: bigint; nonce: bigint; permitDeadline: bigint; version?: string;
 }): SellPermitTypedData {
+  return permitTypedData(p, sellTokens(p.tokensIn));
+}
+
+export function burnPermitTypedData(p: {
+  chainId: number; token: string; tokenName: string; floorAmm: string; owner: string; walletAmount: bigint; nonce: bigint; permitDeadline: bigint; version?: string;
+}): SellPermitTypedData {
+  if (p.walletAmount <= 0n) throw new RangeError("burnPermitTypedData: walletAmount > 0");
+  return permitTypedData(p, p.walletAmount);
+}
+
+function permitTypedData(p: {
+  chainId: number; token: string; tokenName: string; floorAmm: string; owner: string; nonce: bigint; permitDeadline: bigint; version?: string;
+}, value: bigint): SellPermitTypedData {
   return {
     domain: permitDomain(p),
     types: {
@@ -84,7 +97,7 @@ export function sellPermitTypedData(p: {
       Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }],
     },
     primaryType: "Permit",
-    message: { owner: checksumAddress(p.owner), spender: checksumAddress(p.floorAmm), value: sellTokens(p.tokensIn), nonce: p.nonce, deadline: deadlineArg(p.permitDeadline) },
+    message: { owner: checksumAddress(p.owner), spender: checksumAddress(p.floorAmm), value, nonce: p.nonce, deadline: deadlineArg(p.permitDeadline) },
   };
 }
 

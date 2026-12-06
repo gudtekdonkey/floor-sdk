@@ -79,7 +79,7 @@ export function buyHookNative(p                                                 
   if (router === ZERO || router === lc(p.floorAmm, "floorAmm")) throw new SquidHookError("BAD_ROUTER", router);
   const chain = chainById(Number(p.chainId));
   if (chain !== null && FLOOR_ROUTER_ADDRESSES[chain.key].some((r) => !r.forCaller && r.address.toLowerCase() === router)) {
-    throw new SquidHookError("BAD_ROUTER", `${router} is the earlier router build: it would name SquidMulticall as the trader; use the forCaller build`);
+    throw new SquidHookError("BAD_ROUTER", `${router} is the earlier router build: use the newer build (forCaller: true)`);
   }
   const path = [...(p.path ?? [p.launchId])];
   const mins = typeof p.minTokensOut === "bigint" ? [p.minTokensOut] : [...p.minTokensOut];

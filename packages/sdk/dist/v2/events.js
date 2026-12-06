@@ -25,8 +25,10 @@ export const EVENTS_V2                                = {
   HolderIndexRolled: S(["launch", "pubkey"], ["index", "u128"], ["wMatured", "u64"], ["wPending", "u64"], ["carry", "u64"]),
   DeadSynced: S(["launch", "pubkey"], ["added", "u64"], ["deadTokens", "u64"], ["sCirc", "u64"]),
 
-  RefSlices: S(["launch", "pubkey"], ["trader", "pubkey"], ["traderParts", "u64[3]"], ["creatorParts", "u64[3]"], ["og", "u8"]),
+  RefSlices: S(["launch", "pubkey"], ["trader", "pubkey"], ["traderParts", "u64[3]"], ["creatorParts", "u64[3]"], ["og", "u8"], ["refWallet", "pubkey"]),
 };
+
+export const APPENDED_FIELDS                                              = Object.freeze({ RefSlices: Object.freeze(["refWallet"]) });
 
 EVENTS_V2.GenesisRaiseBought = EVENTS_V2.Trade;
 
@@ -73,19 +75,46 @@ function write(w        , t   , v     )       {
   else (w       )[t](v);
 }
 
+const WIDTH                         = { pubkey: 32, bool: 1, u8: 1, u32: 4, u64: 8, i64: 8, u128: 16 };
+
+function width(t   )         {
+  const bm = /^bytes:(\d+)$/.exec(t);
+  if (bm) return Number(bm[1]);
+  const m = /^u64\[(\d)\]$/.exec(t);
+  return m ? 8 * Number(m[1]) : WIDTH[t];
+}
+const appended = (name        )                           => (Object.hasOwn(APPENDED_FIELDS, name) ? APPENDED_FIELDS[name] : null);
+
+function legacyFields(name        )                       {
+  const lacks = appended(name);
+  if (!lacks) return null;
+  const all = EVENTS_V2[name];
+  const kept = all.slice(0, all.length - lacks.length);
+  if (all.slice(kept.length).some(([f], i) => f !== lacks[i])) throw new Error(`APPENDED_FIELDS.${name}: not the table's last fields`);
+  return kept;
+}
+
 export function decodeEventDataV2(data            )                      {
   const name = DISC().get(hex(data.slice(0, 8)));
   if (!name) return null;
   const r = new Reader(data.slice(8));
+  const kept = legacyFields(name);
+  const legacy = kept !== null && r.b.length === kept.reduce((n, [, t]) => n + width(t), 0);
   const fields                      = {};
-  for (const [f, t] of EVENTS_V2[name]) fields[f] = read(r, t);
+  for (const [f, t] of legacy ? kept : EVENTS_V2[name]) fields[f] = read(r, t);
   if (r.o !== r.b.length) throw new RangeError(`${name}: ${r.b.length} body bytes, the schema reads ${r.o}`);
-  return { name, fields };
+  if (!legacy) return { name, fields };
+  for (const f of appended(name) ) fields[f] = null;
+  return { name, fields, legacy: true };
 }
 
 export function encodeEventDataV2(e              )             {
   const w = new Writer().bytes(eventDiscriminator(e.name));
-  for (const [f, t] of EVENTS_V2[e.name] ?? []) write(w, t, e.fields[f]);
+  const kept = legacyFields(e.name);
+  const lacks = appended(e.name) ?? [];
+  const absent = lacks.filter((f) => e.fields[f] === null || e.fields[f] === undefined).length;
+  if (absent !== 0 && absent !== lacks.length) throw new RangeError(`${e.name}: some appended fields absent, not all`);
+  for (const [f, t] of absent !== 0 ? kept  : (EVENTS_V2[e.name] ?? [])) write(w, t, e.fields[f]);
   return w.done();
 }
 

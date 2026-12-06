@@ -64,6 +64,9 @@ export const MERGE_NONE = 0;
 export const MERGE_KEPT = 1;
 export const MERGE_AWAY = 2;
 
+export const MERGE_KEPT_ALONE = 3;
+export const MERGE_KEPT_NEW = 4;
+
 import { sha256 } from "../sha256.js";
 const DISC = sha256(new TextEncoder().encode("account:Office")).slice(0, 8);
 
@@ -107,6 +110,8 @@ export function decodeOffice(data            )                {
     merged: b[168] !== 0,
     bump: b[169],
     mergeRole: b[170],
+    mergeInto: b[171] !== 0,
+    mergeLeft: u16(d, 172),
     mergeWith: id32(b, 176),
     mergeController: key(b, 208),
     mergedFrom: id32(b, 240),

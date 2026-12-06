@@ -6,7 +6,7 @@ import { KIND_BONDING, KIND_TAIL, MAX_WALK_STEPS, bidMoneyOf, feesAt, feesNow, n
 export { bidMoneyOf, placeMoney, vaultV2 };
 
 import { LEG_BACKING, LEG_FLOOR, LEG_HOLDER, LEG_PLATFORM, LEG_TEAM } from "./fees.js";
-import { FRAC, priceX64 } from "./sqrt.js";
+import { FRAC } from "./sqrt.js";
 
 import { quoteBookBuy, quoteBookSell } from "./trade.js";
 
@@ -14,7 +14,14 @@ import { U64_MAX, U128_MAX, isqrt } from "./wide.js";
 
 export const nextBuySqrt = (b      )       => nextAskSqrt(b) ?? b.sqrtP;
 
-export const nextBuyPriceX64 = (b      )         => priceX64(nextBuySqrt(b));
+export const exactPriceX64 = (s      )         => (s * s) >> BigInt(2 * FRAC - 64);
+
+export const nextBuyPriceX64 = (b      )         => exactPriceX64(nextBuySqrt(b));
+
+export function launchPrices(b                                                                  )               {
+
+  return { p0X64: exactPriceX64(b.ranges[0]?.sqrtA ?? 0n), priceX64: exactPriceX64(b.sqrtP), floorX64: exactPriceX64(b.sqrtF) };
+}
 
 export function marketCapV2(b      , liveSupply        )         {
   if (liveSupply < 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: u64 math units`);
@@ -35,7 +42,7 @@ export function dexLiquidityOfParts(bidMoney        , place        )         {
 
 export function bestBidPriceX64V2(b      )                {
   const s = nextBidSqrt(b);
-  return s === null ? null : priceX64(s);
+  return s === null ? null : exactPriceX64(s);
 }
 
 export const isGraduatedV2 = (b      )          => b.graduated;
@@ -97,7 +104,7 @@ export function stackViewV2(b      )              {
 }
 
 export function launchDisplayV2(b      , liveSupply        )                  {
-  return { nextBuyPriceX64: nextBuyPriceX64(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
+  return { nextBuyPriceX64: nextBuyPriceX64(b), prices: launchPrices(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
 }
 
 export class ExactOutError extends Error {

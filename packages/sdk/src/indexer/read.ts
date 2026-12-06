@@ -11,7 +11,7 @@ import type { CandlesManyQuery, CandlesQuery, FloorStepsQuery, LaunchTiesQuery, 
 export * from "./bodies.ts";
 export { ShapeError, decode } from "./decode.ts";
 export type { Decoder, Infer } from "./decode.ts";
-export { COBUY_MIN_LAUNCHES, COBUY_WINDOW_S, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, POSITION_TOTALS_PAGE_MAX, TIES_ACTIVE_S, TIES_HOLD_DAYS, TIES_WALLETS_MAX, TIES_WINDOW_S, TRADED_WALLETS_MAX, IDS_MAX, INDEXER_ROUTES, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, indexerPath, query } from "./paths.ts";
+export { COBUY_MIN_LAUNCHES, COBUY_WINDOW_S, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, POSITIONS_WALLETS_MAX, POSITION_TOTALS_PAGE_MAX, TIES_ACTIVE_S, TIES_HOLD_DAYS, TIES_WALLETS_MAX, TIES_WINDOW_S, TRADED_WALLETS_MAX, IDS_MAX, INDEXER_ROUTES, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, indexerPath, query } from "./paths.ts";
 export { ADDRESS_PREFIX_MIN, SEARCH_PAGE_DEFAULT, SEARCH_PAGE_MAX, SEARCH_PARITY_CORPUS, SEARCH_Q_MAX, SEARCH_SUBSTRING_MIN, searchFold, searchNeedle, searchNeedles, searchServed, searchServedTier, searchTier, searchTierFolded } from "./search.ts";
 export type { SearchSubject, SearchTier } from "./search.ts";
 export * from "./partners.ts";
@@ -101,6 +101,14 @@ export const readDevTrades = (get: Get, id: LaunchId, q: { limit?: number } = {}
 export const readBurns = (get: Get, id: LaunchId, q: Page & { wallet?: string } = {}): Promise<B.Burns> => readRoute(get, indexerPath.burns(id, q), B.BURNS);
 
 export const readDeals = (get: Get, id: LaunchId): Promise<B.Deals> => readRoute(get, indexerPath.deals(id), B.DEALS);
+
+export const readAgencyDeals = (get: Get, id: LaunchId): Promise<B.AgencyDeals> => readRoute(get, indexerPath.agencyDeals(id), B.AGENCY_DEALS);
+
+export const readAgencyDeal = (get: Get, deal: string): Promise<B.AgencyDealBody> => readRoute(get, indexerPath.agencyDeal(deal), B.AGENCY_DEAL_BODY);
+
+export const readAgencyInbox = (get: Get, agency: string): Promise<B.AgencyWalletDeals> => readRoute(get, indexerPath.agencyInbox(agency), B.AGENCY_WALLET_DEALS);
+
+export const readKolAgencyDeals = (get: Get, kol: string): Promise<B.AgencyWalletDeals> => readRoute(get, indexerPath.kolAgencyDeals(kol), B.AGENCY_WALLET_DEALS);
 export const readLaunchLocks = (get: Get, id: LaunchId): Promise<B.LaunchLocks> => readRoute(get, indexerPath.launchLocks(id), B.LAUNCH_LOCKS);
 
 export const readMarks = (get: Get, id: LaunchId, q: Page = {}): Promise<B.Marks> => readRoute(get, indexerPath.marks(id, q), B.MARKS);
@@ -141,7 +149,9 @@ export const readWalletStats = (get: Get, wallet: string): Promise<B.WalletStats
 
 export const readCobuys = (get: Get, wallet: string, q: { limit?: number } = {}): Promise<B.Cobuys> => readRoute(get, indexerPath.cobuys(wallet, q), B.COBUYS);
 
-export const readFirstsMany = (get: Get, wallets: readonly string[]): Promise<At & { wallets: Record<string, B.Firsts> }> => readRoute(get, indexerPath.firstsMany(wallets), B.FIRSTS_MANY);
+export const readFirstsMany = (get: Get, wallets: readonly string[], q: { fields?: "floorTrade" } = {}): Promise<At & { wallets: Record<string, B.Firsts> }> => readRoute(get, indexerPath.firstsMany(wallets, q), B.FIRSTS_MANY);
+
+export const readPositionsMany = (get: Get, wallets: readonly string[]): Promise<B.PositionsMany> => readRoute(get, indexerPath.positionsMany(wallets), B.POSITIONS_MANY);
 export const readPeople = (get: Get, wallet: string, q: PeopleQuery = {}): Promise<B.People> => readRoute(get, indexerPath.people(wallet, q), B.PEOPLE);
 
 export const readReferralLaunches = (get: Get, wallet: string, q: ReferralLaunchesQuery = {}): Promise<B.ReferralLaunches> => readRoute(get, indexerPath.referralLaunches(wallet, q), B.REFERRAL_LAUNCHES);

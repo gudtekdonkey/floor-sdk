@@ -5,7 +5,7 @@ import type { Book } from "../math/v2/book.ts";
 import type { SplitRow } from "../math/v2/split.ts";
 import { sCirc } from "../math/v2/supply.ts";
 import type { Supply } from "../math/v2/supply.ts";
-import { priceX64 } from "../math/v2/sqrt.ts";
+import { exactPriceX64 } from "../math/v2/display.ts";
 import { tokensToMathV2 } from "./solanaSettle.ts";
 
 export interface BurnPreviewV2 {
@@ -42,7 +42,7 @@ export function floorAfterBurnV2(
   if (b > sCircBefore) throw new RangeError(`burn ${b} > ${sCircBefore} circulating`);
   const liveAfter = liveBefore - b;
   const sCircAfter = sCirc(inputs.book, { live: liveAfter, dead: inputs.sup.dead });
-  const beforeX64 = priceX64(inputs.book.sqrtF);
+  const beforeX64 = exactPriceX64(inputs.book.sqrtF);
   let swept = 0n;
 
   if (sCircAfter === 0n) swept = moneyHeld(inputs.book);

@@ -6,7 +6,7 @@ import { accountAddress, accountData, addr, traderAddress, traderData, launchWal
 import { op, STD_OP } from "./ops.ts";
 import { getGasParams } from "./reader.ts";
 import { tonLaunchIdsCell } from "./governance.ts";
-import { defaultClaimValue, defaultReclaimValue, defaultTeamShareBuyValue, fallbackMinValue, traderDeployValue, pushChildMin } from "./gas.ts";
+import { defaultClaimValue, defaultReclaimValue, defaultTeamShareBuyValue, fallbackMinValue, traderDeployValue, pushChildMin, defaultBindHandleValue } from "./gas.ts";
 import type { TonRpc } from "./reader.ts";
 import { TON_CLAIM_KNOWN, DEFAULT_GAS, REFERRED_HOP, REFERRED_FWD_MIN, REFERRED_SELL_FWD_MIN, REFERRED_GIFT_FWD_MIN, REFERRED_FWD_DEFAULT, REFERRED_SELL_FWD_DEFAULT, REFERRED_GIFT_FWD_DEFAULT, REFERRED_SELL_GIFT_FWD_DEFAULT } from "./types.ts";
 import type {
@@ -331,13 +331,12 @@ export function buildCheckPreset(chain: Pick<TonChain, "factory">, a: { id: numb
 }
 
 export function buildBindHandle(chain: Pick<TonChain, "factory">, a: {
-  handleId: bigint; wallet: AddressLike; sig: Uint8Array; launches: readonly bigint[]; value: bigint; queryId?: bigint;
+  handleId: bigint; wallet: AddressLike; sig: Uint8Array; launches: readonly bigint[]; value?: bigint; queryId?: bigint;
 }): TonTx {
-  if (a.value === undefined || a.value === null) throw new RangeError("bind_handle value is required: launches × fan_each + factory_gas, priced from the chain config");
   if (a.handleId < 0n || a.handleId >= 1n << 256n) throw new RangeError("handle out of uint256 range");
   if (a.launches.some((id) => id < 1n)) throw new RangeError("launches: every id is 1 or more");
   const launches = tonLaunchIdsCell(a.launches);
   const body = bodyOf("bind_handle", a.queryId).storeUint(a.handleId, 256).storeAddress(addr(a.wallet))
     .storeRef(sig512Cell(a.sig)).storeRef(launches).endCell();
-  return tx(msg(chain.factory, pos(a.value, "value"), body));
+  return tx(msg(chain.factory, pos(a.value ?? defaultBindHandleValue(a.launches.length), "value"), body));
 }

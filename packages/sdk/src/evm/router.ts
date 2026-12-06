@@ -87,6 +87,11 @@ export const FLOOR_ROUTER_ABI = [
   err("BadValue"),
   err("Reentrancy"),
 
+  err("NoRouterCode"),
+  err("ApproveFailed"),
+  err("TransferFailed"),
+  err("RefundFailed"),
+
   { type: "function", name: "buy", inputs: [buyArg("b")], outputs: [{ name: "tokensOut", type: "uint256" }, { name: "quoteIn", type: "uint256" }], stateMutability: "payable" },
   { type: "function", name: "swap", inputs: [sellArg("s"), buyArg("b")], outputs: [{ name: "tokensOut", type: "uint256" }], stateMutability: "nonpayable" },
 ] as const;
@@ -100,6 +105,7 @@ export interface RouterBuy {
   swapData: string;
   minQuoteIn: bigint;
   minTokensOut: bigint[];
+
   to: string;
   deadline: bigint;
 }
@@ -112,6 +118,7 @@ export interface RouterSell {
   swapIn: bigint;
   swapData: string;
   minOut: bigint;
+
   to: string;
   deadline: bigint;
 }
@@ -153,7 +160,9 @@ export function encodeRouterSwap(s: RouterSell, b: RouterBuy, chainId: number): 
   checkPath(s.path, s.minQuoteOut);
   checkPath(b.path, b.minTokensOut);
   checkFloorHops(chainId, s.path.length + b.path.length);
-  if (coinKey(b.tokenIn) !== coinKey(s.tokenOut) || b.amountIn !== 0n) throw new RangeError("BadPath: swap's buy takes the sell's output (b.tokenIn = s.tokenOut, b.amountIn = 0)");
+
+  if (coinKey(b.tokenIn) !== coinKey(s.tokenOut)) throw new RangeError("BadPath: swap's buy takes the sell's output (b.tokenIn = s.tokenOut)");
+  if (b.amountIn !== 0n) throw new RangeError("BadValue: swap's buy spends the sell's output (b.amountIn = 0)");
   return encodeFunctionData(FLOOR_ROUTER_ABI, "swap", { s, b });
 }
 

@@ -116,6 +116,30 @@ export const CHAIN_ROWS = [
         "tokenProgram": "spl"
       },
       {
+        "symbol": "cbBTC",
+        "name": "Coinbase Wrapped BTC",
+        "address": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "decimals": 8,
+        "kind": "crypto",
+        "tokenProgram": "spl"
+      },
+      {
+        "symbol": "WBTC",
+        "name": "Wrapped BTC (Wormhole)",
+        "address": "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh",
+        "decimals": 8,
+        "kind": "crypto",
+        "tokenProgram": "spl"
+      },
+      {
+        "symbol": "WETH",
+        "name": "Wrapped Ether (Wormhole)",
+        "address": "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
+        "decimals": 8,
+        "kind": "crypto",
+        "tokenProgram": "spl"
+      },
+      {
         "symbol": "AAPLx",
         "name": "Apple xStock",
         "address": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
@@ -448,6 +472,13 @@ export const CHAIN_ROWS = [
         "decimals": 18,
         "kind": "meme",
         "deferred": true
+      },
+      {
+        "symbol": "WBTC",
+        "name": "Wrapped BTC",
+        "address": "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+        "decimals": 8,
+        "kind": "crypto"
       },
       {
         "symbol": "CRCLon",
@@ -838,6 +869,13 @@ export const CHAIN_ROWS = [
         "kind": "stable"
       },
       {
+        "symbol": "cbBTC",
+        "name": "Coinbase Wrapped BTC",
+        "address": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+        "decimals": 8,
+        "kind": "crypto"
+      },
+      {
         "symbol": "AAPLc",
         "name": "Apple Inc.",
         "address": "0xb200000000000000000000c2e324d24d7eecd1fb",
@@ -966,6 +1004,13 @@ export const CHAIN_ROWS = [
         "address": "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d",
         "decimals": 18,
         "kind": "stable"
+      },
+      {
+        "symbol": "BTCB",
+        "name": "BTCB Token",
+        "address": "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c",
+        "decimals": 18,
+        "kind": "crypto"
       },
       {
         "symbol": "CRCLon",
@@ -1200,6 +1245,13 @@ export const CHAIN_ROWS = [
         "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
         "decimals": 6,
         "kind": "stable"
+      },
+      {
+        "symbol": "WBTC",
+        "name": "Wrapped BTC",
+        "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+        "decimals": 8,
+        "kind": "crypto"
       }
     ]
   },
@@ -1238,6 +1290,13 @@ export const CHAIN_ROWS = [
         "address": "0x0000000000000000000000000000000000000000",
         "decimals": 18,
         "kind": "native"
+      },
+      {
+        "symbol": "cirBTC",
+        "name": "Circle Wrapped Bitcoin",
+        "address": "0x171A4217b86A807A64eB94757Db6849fb4bDbAA0",
+        "decimals": 8,
+        "kind": "crypto"
       }
     ]
   },
@@ -1661,6 +1720,13 @@ export const CHAIN_ROWS = [
         "address": "0x111111a1a0667d36bD57c0A9f569b98057111111",
         "decimals": 6,
         "kind": "stable"
+      },
+      {
+        "symbol": "UBTC",
+        "name": "Unit Bitcoin",
+        "address": "0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463",
+        "decimals": 8,
+        "kind": "crypto"
       },
       {
         "symbol": "wNVDAx",

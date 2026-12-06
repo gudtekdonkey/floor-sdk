@@ -37,6 +37,10 @@ export interface RouteArgs {
   devTrades: L & { limit?: number };
   burns: L & Page & { wallet?: string };
   deals: L;
+  agencyDeals: L;
+  agencyDeal: { deal: string };
+  agencyInbox: { wallet: string };
+  kolAgencyDeals: { wallet: string };
   launchLocks: L;
   marks: L & Page;
   price: L;
@@ -61,7 +65,8 @@ export interface RouteArgs {
   firsts: W;
   walletStats: W;
   cobuys: W & { limit?: number };
-  firstsMany: { wallets: readonly string[] };
+  firstsMany: { wallets: readonly string[]; fields?: "floorTrade" };
+  positionsMany: { wallets: readonly string[] };
   claimView: W & WalletPage;
   people: W & PeopleQuery;
   referralLaunches: W & ReferralLaunchesQuery;
@@ -111,6 +116,10 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   devTrades: ({ launch, ...q }) => indexerPath.devTrades(launch, q),
   burns: ({ launch, ...q }) => indexerPath.burns(launch, q),
   deals: (a) => indexerPath.deals(a.launch),
+  agencyDeals: (a) => indexerPath.agencyDeals(a.launch),
+  agencyDeal: (a) => indexerPath.agencyDeal(a.deal),
+  agencyInbox: (a) => indexerPath.agencyInbox(a.wallet),
+  kolAgencyDeals: (a) => indexerPath.kolAgencyDeals(a.wallet),
   launchLocks: (a) => indexerPath.launchLocks(a.launch),
   marks: ({ launch, ...q }) => indexerPath.marks(launch, q),
   price: (a) => indexerPath.price(a.launch),
@@ -135,7 +144,8 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   firsts: (a) => indexerPath.firsts(a.wallet),
   walletStats: (a) => indexerPath.walletStats(a.wallet),
   cobuys: ({ wallet, ...q }) => indexerPath.cobuys(wallet, q),
-  firstsMany: (a) => indexerPath.firstsMany(a.wallets),
+  firstsMany: (a) => indexerPath.firstsMany(a.wallets, { fields: a.fields }),
+  positionsMany: (a) => indexerPath.positionsMany(a.wallets),
   claimView: ({ wallet, ...q }) => indexerPath.claimView(wallet, q),
   people: ({ wallet, ...q }) => indexerPath.people(wallet, q),
   referralLaunches: ({ wallet, ...q }) => indexerPath.referralLaunches(wallet, q),

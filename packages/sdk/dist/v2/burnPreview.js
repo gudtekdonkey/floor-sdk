@@ -4,7 +4,7 @@ import { moneyHeld } from "../math/v2/book.js";
 
 import { sCirc } from "../math/v2/supply.js";
 
-import { priceX64 } from "../math/v2/sqrt.js";
+import { exactPriceX64 } from "../math/v2/display.js";
 import { tokensToMathV2 } from "./solanaSettle.js";
 
                         
@@ -25,7 +25,7 @@ export function floorAfterBurnV2(
   if (b > sCircBefore) throw new RangeError(`burn ${b} > ${sCircBefore} circulating`);
   const liveAfter = liveBefore - b;
   const sCircAfter = sCirc(inputs.book, { live: liveAfter, dead: inputs.sup.dead });
-  const beforeX64 = priceX64(inputs.book.sqrtF);
+  const beforeX64 = exactPriceX64(inputs.book.sqrtF);
   let swept = 0n;
 
   if (sCircAfter === 0n) swept = moneyHeld(inputs.book);

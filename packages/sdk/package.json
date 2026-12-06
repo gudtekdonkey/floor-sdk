@@ -1,6 +1,6 @@
 {
   "name": "@floorlaunchpad/sdk",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "The FLOOR Program in TypeScript: the math, the quoter, decoders, PDAs and instruction builders for Solana and EVM",
   "license": "Apache-2.0",
   "type": "module",
@@ -465,6 +465,31 @@
       "types": "./src/generated/index.ts",
       "import": "./dist/generated/index.js",
       "default": "./dist/generated/index.js"
+    },
+    "./math/v2/escrowAgency": {
+      "types": "./src/math/v2/escrowAgency.ts",
+      "import": "./dist/math/v2/escrowAgency.js",
+      "default": "./dist/math/v2/escrowAgency.js"
+    },
+    "./v2/agency": {
+      "types": "./src/v2/agency.ts",
+      "import": "./dist/v2/agency.js",
+      "default": "./dist/v2/agency.js"
+    },
+    "./v2/agencySolana": {
+      "types": "./src/v2/agencySolana.ts",
+      "import": "./dist/v2/agencySolana.js",
+      "default": "./dist/v2/agencySolana.js"
+    },
+    "./v2/agencyEvm": {
+      "types": "./src/v2/agencyEvm.ts",
+      "import": "./dist/v2/agencyEvm.js",
+      "default": "./dist/v2/agencyEvm.js"
+    },
+    "./v2/agencyTx": {
+      "types": "./src/v2/agencyTx.ts",
+      "import": "./dist/v2/agencyTx.js",
+      "default": "./dist/v2/agencyTx.js"
     }
   }
 }

@@ -111,6 +111,8 @@ export const HEALTH = object({
   lag: nullable(int),
   stalled: nullable(object({ slot: int, signature: str, cycles: int, error: str, ok: bool })),
 
+  stream: optional(object({ oldest: nullable(str), epoch: str, resetGen: int })),
+
   metrics: optional(unknown),
 });
 export type Health = Infer<typeof HEALTH>;

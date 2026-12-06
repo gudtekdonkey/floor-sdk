@@ -71,7 +71,7 @@ export const SOLANA_EVENT_SCHEMAS                               = [
   { name: "HolderPositionClosed", discriminator: "a5451f6d7c8dab3c", source: "v2", fields: [["launch","pubkey"],["owner","pubkey"],["amount","u64"],["paid","u64"]] },
   { name: "HolderIndexRolled", discriminator: "5c857c0e16a9a203", source: "v2", fields: [["launch","pubkey"],["index","u128"],["wMatured","u64"],["wPending","u64"],["carry","u64"]] },
   { name: "DeadSynced", discriminator: "29e5a9cda4b90d32", source: "v2", fields: [["launch","pubkey"],["added","u64"],["deadTokens","u64"],["sCirc","u64"]] },
-  { name: "RefSlices", discriminator: "328f40d2f919f9a9", source: "v2", fields: [["launch","pubkey"],["trader","pubkey"],["traderParts","u64[3]"],["creatorParts","u64[3]"],["og","u8"]] },
+  { name: "RefSlices", discriminator: "328f40d2f919f9a9", source: "v2", fields: [["launch","pubkey"],["trader","pubkey"],["traderParts","u64[3]"],["creatorParts","u64[3]"],["og","u8"],["refWallet","pubkey?"]] },
   { name: "GenesisRaiseBought", discriminator: "81c072c6908a578b", source: "v2", fields: [["launch","pubkey"],["trader","pubkey"],["isBuy","bool"],["quoteGross","u64"],["quoteNet","u64"],["refund","u64"],["tokens","u64"],["fees","u64[5]"],["traderRef","u64"],["fromResale","u64"],["fromFirst","u64"],["unfilled","u64"],["sqrtBefore","u128"],["sqrtAfter","u128"],["sqrtF","u128"],["floor","u64"],["cushion","u64"],["sCirc","u64"],["steps","u8"],["budgetHit","bool"],["slot","u64"],["ts","i64"],["kind","u8"],["creatorRef","u64"],["recipient","pubkey"],["bidMoney","u64"],["msPaid","u64[4]"]] },
 ];
 
@@ -191,4 +191,7 @@ export const SOLANA_ERRORS                             = [
   { chain: "solana", name: "OfficeExists", message: "this office_id is used or zero", code: 6112, selector: null, signature: null },
   { chain: "solana", name: "OfficeMergeLocked", message: "a merge is in flight on this Office: only its steps run until it finishes", code: 6113, selector: null, signature: null },
   { chain: "solana", name: "OfficeNoMerge", message: "no merge is in flight between these Offices", code: 6114, selector: null, signature: null },
+  { chain: "solana", name: "AgencyDealRoster", message: "the agency deal's roster is not valid (count, keys, shares, or the required KOLs)", code: 6115, selector: null, signature: null },
+  { chain: "solana", name: "AgencyDealState", message: "the agency deal is not in a state that allows this", code: 6116, selector: null, signature: null },
+  { chain: "solana", name: "AgencyDealRequired", message: "the agency deal's required count and hash disagree, or more than 10 are required", code: 6117, selector: null, signature: null },
 ];

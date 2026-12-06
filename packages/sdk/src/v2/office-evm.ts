@@ -23,6 +23,9 @@ export const OFFICE_SIGNATURES = {
   officeAcceptController: "officeAcceptController(bytes32)",
   officeProposeMerge: "officeProposeMerge(bytes32,bytes32,address)",
   officeAcceptMerge: "officeAcceptMerge(bytes32,bytes32,address)",
+  officeProposeMergeInto: "officeProposeMergeInto(bytes32,bytes32,address)",
+  officeMergeAbsentB: "officeMergeAbsentB(bytes32,bytes32)",
+  officeMergeAbsentA: "officeMergeAbsentA(bytes32,bytes32)",
   officeCancelMerge: "officeCancelMerge(bytes32)",
   officeMergeStep: "officeMergeStep(bytes32)",
   officeOf: "officeOf(bytes32)",
@@ -64,6 +67,17 @@ export const officeAcceptMergeCall = (p: { officeId: string; other: string; newC
 export const officeCancelMergeCall = (p: { officeId: string }): OfficeCall => call("officeCancelMerge", [id(p.officeId)]);
 
 export const officeMergeStepCall = (p: { officeId: string }): OfficeCall => call("officeMergeStep", [id(p.officeId)]);
+const nonZeroAddress = (name: string, a: string): string => {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(a) || /^0x0+$/.test(a)) throw new RangeError(`${name} is a non-zero address (OfficeMergeMismatch)`);
+  return a;
+};
+
+export const officeProposeMergeIntoCall = (p: { officeId: string; other: string; newController: string }): OfficeCall =>
+  call("officeProposeMergeInto", [id(p.officeId), id(p.other), nonZeroAddress("newController", p.newController)]);
+
+export const officeMergeAbsentBCall = (p: { officeId: string; other: string }): OfficeCall => call("officeMergeAbsentB", [id(p.officeId), id(p.other)]);
+
+export const officeMergeAbsentACall = (p: { officeId: string; other: string }): OfficeCall => call("officeMergeAbsentA", [id(p.officeId), id(p.other)]);
 export const officeOfCall = (p: { officeId: string }): OfficeCall => call("officeOf", [id(p.officeId)]);
 export const officeMemberOfCall = (p: { officeId: string; member: string }): OfficeCall => call("officeMemberOf", [id(p.officeId), p.member]);
 export const officeValueCall = (p: { officeId: string }): OfficeCall => call("officeValue", [id(p.officeId)]);

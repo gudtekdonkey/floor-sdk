@@ -14,7 +14,7 @@ import { MEMBERS_MAX, ROW_LEN } from "./layouts.ts";
 import { freshRegistryPrice } from "../registryPrice.ts";
 import type { RegistryPrice } from "../registryPrice.ts";
 import { CLAIM_BITS, CLAIM_KNOWN_MASKS, PROGRAM_IDS } from "../generated/index.ts";
-import { DEAL_ESCROW_STEPS_MAX, STEP_VOLUME } from "../math/v2/escrow.ts";
+import { DEAL_ESCROW_STEPS_MAX, STEP_VOLUME, releasesAtLock } from "../math/v2/escrow.ts";
 
 export const FLOOR_HOOK_PROGRAM_ID: string = PROGRAM_IDS.floorHook;
 
@@ -46,7 +46,7 @@ const V2_ERROR_NAMES = [
 
   "RefVolumeBookFull",
 
-  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge",
+  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge", "AgencyDealRoster", "AgencyDealState", "AgencyDealRequired",
 ] as const;
 
 export const V2_ERROR_BASE = FLOOR_AMM_ERRORS.BurnTooLarge + 1;
@@ -222,7 +222,7 @@ export function openRefVolumeInstruction(p: { payer: string; launch: string; bas
   return ix("open_ref_volume", [WS(p.payer), R(p.launch), R(p.baseMint), W(refVolumePda(p.launch, p.referrer, pid(p))[0]), R(SYSTEM_PROGRAM_ID)], (w) => w.pubkey(p.referrer), p);
 }
 
-export function dealEscrowOpenV3Instruction(p: { launcher: string; launch: string; kol: string; ref32: Uint8Array; targets: readonly bigint[]; amounts: readonly bigint[]; expiry: bigint; stepKinds: readonly number[]; proofMask?: number; agency?: string; agencyBps?: number; refVolume?: string | boolean; escrow?: string; launcherAsset?: string; vault?: string } & EscrowAsset & Ctx): Instruction {
+export function dealEscrowOpenV3Instruction(p: { launcher: string; launch: string; kol: string; ref32: Uint8Array; targets: readonly bigint[]; amounts: readonly bigint[]; expiry: bigint; stepKinds: readonly number[]; proofMask?: number; agency?: string; agencyBps?: number; refVolume?: string | boolean; escrow?: string; launcherAsset?: string; vault?: string; treasury?: string; kolTiers?: readonly string[]; quoteVault?: string; config?: string; kolAsset?: string; feeDest?: string; agencyAsset?: string } & EscrowAsset & Ctx): Instruction {
   const n = p.targets.length;
   if (n < 1 || n > DEAL_ESCROW_STEPS_MAX || p.amounts.length !== n || p.stepKinds.length !== n) throw new RangeError(`deal_escrow_open_v3: 1..=${DEAL_ESCROW_STEPS_MAX} steps, one amount and one kind each (DealEscrowSteps)`);
   const mask = p.proofMask ?? 0;
@@ -231,7 +231,17 @@ export function dealEscrowOpenV3Instruction(p: { launcher: string; launch: strin
   const escrow = p.escrow ?? dealEscrowPda(p.launch, p.kol, p.ref32, pid(p))[0];
   const wantsVolume = p.refVolume ?? (p.stepKinds.includes(STEP_VOLUME) ? "book" : false);
   const rv = wantsVolume === "book" ? refVolumeBookPda(p.launch, pid(p))[0] : typeof wantsVolume === "string" ? wantsVolume : wantsVolume ? refVolumePda(p.launch, p.kol, pid(p))[0] : null;
-  const accounts = [WS(p.launcher), R(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID), opt(rv, p, W)];
+  const atLock = p.stepKinds.findIndex((kind, step) => releasesAtLock(kind, ((mask >> step) & 1) === 1));
+  let rel: AccountMeta[] = Array.from({ length: 8 }, () => opt(null, p, R));
+  let relRem: AccountMeta[] = [];
+  if (atLock >= 0) {
+    if (!p.treasury) throw new RangeError("deal_escrow_open_v3: an up front released at the lock needs `treasury` (Config.treasury) and the KOL's `kolTiers`");
+    const r = dealEscrowReleaseV3Instruction({ ...p, caller: p.launcher, step: atLock, treasury: p.treasury, refVolume: undefined, escrow });
+
+    rel = [1, 7, 8, 9, 10, 14, 15, 17].map((i) => r.accounts[i]);
+    relRem = r.accounts.slice(20);
+  }
+  const accounts = [WS(p.launcher), W(p.launch), R(p.baseMint), W(escrow), R(mint), W(p.launcherAsset ?? associatedTokenAddress(p.launcher, mint, tp)), W(p.vault ?? associatedTokenAddress(escrow, mint, tp)), R(tp), R(ASSOCIATED_TOKEN_PROGRAM_ID), R(SYSTEM_PROGRAM_ID), opt(rv, p, W), ...rel];
   const base = ix("deal_escrow_open_v3", accounts, (w) => {
     w.pubkey(p.kol).bytes(p.ref32).u8(p.kind);
     for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u128(i < n ? p.targets[i] : 0n);
@@ -240,8 +250,8 @@ export function dealEscrowOpenV3Instruction(p: { launcher: string; launch: strin
     for (let i = 0; i < DEAL_ESCROW_STEPS_MAX; i++) w.u8(i < n ? p.stepKinds[i] : 0);
     return w.u8(mask).pubkey(p.agency ?? SYSTEM_PROGRAM_ID).u16(p.agencyBps ?? 0);
   }, p);
-  if (!p.hooked) return base;
-  return { ...base, accounts: [...base.accounts, ...hookAccountsFor({ baseMint: mint, srcOwner: p.launcher, dstOwner: escrow, programId: p.programId, hookProgramId: p.hookProgramId })] };
+  const own = p.hooked ? hookAccountsFor({ baseMint: mint, srcOwner: p.launcher, dstOwner: escrow, programId: p.programId, hookProgramId: p.hookProgramId }) : [];
+  return { ...base, accounts: [...base.accounts, ...own, ...relRem] };
 }
 
 const volumeCounter = (rv: string | boolean | undefined, launch: string, kol: string | undefined, p: Ctx): string | undefined => {

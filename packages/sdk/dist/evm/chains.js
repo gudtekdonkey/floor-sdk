@@ -68,7 +68,7 @@ function withBookedZaps(key          , rows                          )          
 const ROUTER_PROXY_INITCODE = "0x67363d3d37363d34f03d5260086018f3";
 
 export function floorRouterAddressV2(p                                    )         {
-  let slot32 = new Uint8Array(32);
+  let slot32             = new Uint8Array(32);
   if (/^0x[0-9a-fA-F]{64}$/.test(p.slot)) slot32 = hexToBytes(p.slot);
   else {
     const name = new TextEncoder().encode(p.slot);
@@ -104,7 +104,7 @@ const ROUTER_EARLIER                                   = {
   hyperswap: "0x8c2b426b19456d6a15e607c9063544df6a33d119",
 };
 
-const routerBook = (key          )                        =>
+const routerBook = (key          )                                 =>
   Object.keys(FLOOR_ZAP_ADDRESSES[key]).flatMap((slot) => [
     { slot, address: strict(ROUTER_EARLIER[slot] ), forCaller: false, deployer: FLOOR_ROUTER_DEPLOYER_EARLIER },
     { slot, address: floorRouterAddressV2({ deployer: FLOOR_ROUTER_DEPLOYER_FOR, slot: FLOOR_ROUTER_SLOTS_FOR[slot]  }), forCaller: true, deployer: FLOOR_ROUTER_DEPLOYER_FOR },
@@ -112,7 +112,7 @@ const routerBook = (key          )                        =>
 
 export const FLOOR_ROUTER_ADDRESSES                                                             = Object.fromEntries(
   (Object.keys(FLOOR_ZAP_ADDRESSES)              ).map((k) => [k, routerBook(k)]),
-)                                                    ;
+)                                                               ;
 
 const UNISWAP_UR = "uniswap-ur";
 

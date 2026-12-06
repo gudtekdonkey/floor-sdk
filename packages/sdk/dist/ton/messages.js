@@ -6,7 +6,7 @@ import { accountAddress, accountData, addr, traderAddress, traderData, launchWal
 import { op, STD_OP } from "./ops.js";
 import { getGasParams } from "./reader.js";
 import { tonLaunchIdsCell } from "./governance.js";
-import { defaultClaimValue, defaultReclaimValue, defaultTeamShareBuyValue, fallbackMinValue, traderDeployValue, pushChildMin } from "./gas.js";
+import { defaultClaimValue, defaultReclaimValue, defaultTeamShareBuyValue, fallbackMinValue, traderDeployValue, pushChildMin, defaultBindHandleValue } from "./gas.js";
 
 import { TON_CLAIM_KNOWN, DEFAULT_GAS, REFERRED_HOP, REFERRED_FWD_MIN, REFERRED_SELL_FWD_MIN, REFERRED_GIFT_FWD_MIN, REFERRED_FWD_DEFAULT, REFERRED_SELL_FWD_DEFAULT, REFERRED_GIFT_FWD_DEFAULT, REFERRED_SELL_GIFT_FWD_DEFAULT } from "./types.js";
 
@@ -330,11 +330,10 @@ export function buildCheckPreset(chain                           , a            
 export function buildBindHandle(chain                           , a
 
  )        {
-  if (a.value === undefined || a.value === null) throw new RangeError("bind_handle value is required: launches × fan_each + factory_gas, priced from the chain config");
   if (a.handleId < 0n || a.handleId >= 1n << 256n) throw new RangeError("handle out of uint256 range");
   if (a.launches.some((id) => id < 1n)) throw new RangeError("launches: every id is 1 or more");
   const launches = tonLaunchIdsCell(a.launches);
   const body = bodyOf("bind_handle", a.queryId).storeUint(a.handleId, 256).storeAddress(addr(a.wallet))
     .storeRef(sig512Cell(a.sig)).storeRef(launches).endCell();
-  return tx(msg(chain.factory, pos(a.value, "value"), body));
+  return tx(msg(chain.factory, pos(a.value ?? defaultBindHandleValue(a.launches.length), "value"), body));
 }

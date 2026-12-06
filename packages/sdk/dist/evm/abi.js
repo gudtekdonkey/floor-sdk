@@ -80,18 +80,37 @@ function headSize(t         )         {
   return 32;
 }
 
+const NIBBLE            = (() => {
+  const t = new Int8Array(128).fill(-1);
+  for (let i = 0; i < 10; i++) t[48 + i] = i;
+  for (let i = 0; i < 6; i++) { t[65 + i] = 10 + i; t[97 + i] = 10 + i; }
+  return t;
+})();
+
 export function hexToBytes(h        )             {
-  const s = h.startsWith("0x") || h.startsWith("0X") ? h.slice(2) : h;
-  if (s.length % 2 !== 0 || /[^0-9a-fA-F]/.test(s)) throw new AbiError(`bad hex ${h}`);
-  const out = new Uint8Array(s.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(2 * i, 2 * i + 2), 16);
+  const o = h.length > 1 && h.charCodeAt(0) === 48 && (h.charCodeAt(1) === 120 || h.charCodeAt(1) === 88) ? 2 : 0;
+  const n = h.length - o;
+  if (n % 2 !== 0) throw new AbiError(`bad hex ${h}`);
+  const out = new Uint8Array(n / 2);
+  for (let i = 0, j = o; i < out.length; i++, j += 2) {
+    const a = h.charCodeAt(j), b = h.charCodeAt(j + 1);
+    const hi = a < 128 ? NIBBLE[a]  : -1, lo = b < 128 ? NIBBLE[b]  : -1;
+    if ((hi | lo) < 0) throw new AbiError(`bad hex ${h}`);
+    out[i] = (hi << 4) | lo;
+  }
   return out;
 }
 
+const HEX_HI = new Uint8Array(256), HEX_LO = new Uint8Array(256);
+for (let i = 0; i < 256; i++) { const d = i.toString(16).padStart(2, "0"); HEX_HI[i] = d.charCodeAt(0); HEX_LO[i] = d.charCodeAt(1); }
+
+const ASCII = new TextDecoder();
+
 export function bytesToHex(b            )         {
-  let s = "0x";
-  for (const x of b) s += x.toString(16).padStart(2, "0");
-  return s;
+  const o = new Uint8Array(2 * b.length + 2);
+  o[0] = 48; o[1] = 120;
+  for (let i = 0, j = 2; i < b.length; i++, j += 2) { const x = b[i] ; o[j] = HEX_HI[x] ; o[j + 1] = HEX_LO[x] ; }
+  return ASCII.decode(o);
 }
 
 const concat = (parts              )             => {
@@ -265,15 +284,43 @@ export function encodeCall(sig        , values                     )            
   return concat([functionSelector(sig), encodeSeq(types, [...values])]);
 }
 
+const CHECKSUM_MEMO_CAP = 4096;
+
+const checksumMemo = new Map                ();
+
+const ADDRESS_HEX = /^(?:0[xX])?[0-9a-fA-F]{40}$/;
+const UTF8 = new TextEncoder();
+
 export function checksumAddress(a        )         {
-  const b = hexToBytes(a);
-  if (b.length !== 20) throw new AbiError("an address is 20 bytes");
-  const lower = bytesToHex(b).slice(2);
-  const h = bytesToHex(keccak256(new TextEncoder().encode(lower))).slice(2);
-  let out = "0x";
-  for (let i = 0; i < 40; i++) out += parseInt(h[i], 16) >= 8 ? lower[i].toUpperCase() : lower[i];
+  let lower        ;
+  if (ADDRESS_HEX.test(a)) lower = (a.length === 42 ? a.slice(2) : a).toLowerCase();
+  else {
+    const b = hexToBytes(a);
+    if (b.length !== 20) throw new AbiError("an address is 20 bytes");
+    lower = bytesToHex(b).slice(2);
+  }
+  const hit = checksumMemo.get(lower);
+  if (hit !== undefined) {
+    checksumMemo.delete(lower);
+    checksumMemo.set(lower, hit);
+    return hit;
+  }
+  const h = keccak256(UTF8.encode(lower));
+  const o = new Uint8Array(42);
+  o[0] = 48; o[1] = 120;
+  for (let i = 0; i < 40; i++) {
+    const c = lower.charCodeAt(i), n = i & 1 ? h[i >> 1]  & 15 : h[i >> 1]  >> 4;
+    o[i + 2] = n >= 8 && c >= 97 ? c - 32 : c;
+  }
+  const out = ASCII.decode(o);
+  checksumMemo.set(lower, out);
+  if (checksumMemo.size > CHECKSUM_MEMO_CAP) checksumMemo.delete(checksumMemo.keys().next().value );
   return out;
 }
+
+Object.defineProperty(checksumAddress, Symbol.for("floor.sdk.checksumMemo"), {
+  value: () => ({ size: checksumMemo.size, cap: CHECKSUM_MEMO_CAP }),
+});
 
 export function create2Address(p                                                                                                                     )         {
   const salt = typeof p.salt === "string" ? hexToBytes(p.salt) : p.salt;

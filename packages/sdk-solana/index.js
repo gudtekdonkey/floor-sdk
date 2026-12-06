@@ -10,6 +10,8 @@ export {
   solanaFloorEvents,
   solanaFloorRegistry,
   solanaFloorMetadata,
+  v2AgencySolana,
+  v2AgencyTx,
   solanaFloorGenesis,
   solanaFloorMint,
   v2Layouts,
@@ -19,7 +21,6 @@ export {
   v2QuoteMint,
   v2Genesis,
   v2Events,
-  v2Devbuy,
   v2Claims,
   v2RouteAlt,
   math,
@@ -47,4 +48,6 @@ export {
   v2Dead,
   v2OfficeRead,
   v2OfficeTrade,
+  v2Agency,
+  v2Devbuy,
 } from "@floorlaunchpad/sdk";

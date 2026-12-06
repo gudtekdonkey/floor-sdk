@@ -3,7 +3,7 @@
 import { base58Encode } from "../codec.js";
 import { SLOT_ACTIVE } from "../solana/floor/accounts.js";
 import { TEAM_SLOT_WALLET } from "../solana/floor/instructions.js";
-import { priceX64 } from "../math/v2/sqrt.js";
+import { exactPriceX64 } from "../math/v2/display.js";
 import { TRADE_KIND_TEAM_BUY, TRADE_KIND_TEAM_SHARE_BUY } from "./events.js";
 
                                              
@@ -50,30 +50,29 @@ export function devBuyFromTrade(t              , team         , ctx             
   else if (person === team.creator) role = "creator";
   else if (teamSlotWallets(team.teamSlot).includes(person)) role = "team_member";
   if (role === null) return null;
-  const priceBeforeX64 = priceX64(t.sqrtBefore);
-  const priceAfterX64 = priceX64(t.sqrtAfter);
+  const priceBeforeX64 = exactPriceX64(t.sqrtBefore);
+  const priceAfterX64 = exactPriceX64(t.sqrtAfter);
   return {
     launch: t.launch, trader: person, role, quoteIn: t.quoteGross - t.refund, tokens: t.tokens, priceBeforeX64, priceAfterX64,
     impactBps: impactBps(priceBeforeX64, priceAfterX64), slot: t.slot,
   };
 }
 
-export const devBuyChangeSinceBps = (d        , sqrtNow        )         => impactBps(d.priceAfterX64, priceX64(sqrtNow));
+export const devBuyChangeSinceBps = (d        , sqrtNow        )         => impactBps(d.priceAfterX64, exactPriceX64(sqrtNow));
 
 export function memberSoldFromTrade(
   t                                                                                                                   ,
   seats                     ,
   same                                    = (a, b) => a === b,
   own                     ,
+  sold                              ,
 )                    {
   if (t.isBuy) return null;
 
   const seller = own === undefined ? t.trader : routedPerson({ ...t, isBuy: false }, own, same);
-  for (const who of t.recipient === undefined ? [seller] : [seller, t.recipient]) {
-    const held = seats.filter((s) => same(s.wallet, who));
-    if (held.length === 0) continue;
-    const seat = held.reduce((lo, s) => (s.place < lo.place ? s : lo));
-    return { launch: t.launch, member: seat.wallet, place: seat.place, amount: t.tokens, quoteOut: t.quoteNet, ...(t.slot === undefined ? {} : { slot: t.slot }) };
-  }
-  return null;
+  let held = seats.filter((s) => same(s.wallet, seller));
+  if (held.length === 0 && typeof sold === "function") held = seats.filter((s) => sold(s.wallet));
+  if (held.length === 0) return null;
+  const seat = held.reduce((lo, s) => (s.place < lo.place ? s : lo));
+  return { launch: t.launch, member: seat.wallet, place: seat.place, amount: t.tokens, quoteOut: t.quoteNet, ...(t.slot === undefined ? {} : { slot: t.slot }) };
 }

@@ -5,12 +5,12 @@ import { HEAD, LIVE_LAUNCH, STREAM_TRADE } from "./bodies.js";
 
 import { indexerPath } from "./paths.js";
 
-const HELLO = object({ head: HEAD, window: int, oldest: nullable(str), epoch: optional(str) });
+const HELLO = object({ head: HEAD, window: int, oldest: nullable(str), epoch: optional(str), resetGen: optional(int) });
 const HEAD_SEEN = object({ block: int, age: int });
 const LAUNCH_FRAME = object({ launch: LIVE_LAUNCH });
 const STATE = object({ launch: str, mint: str, block: int, ts: nullable(int), seq: int, prev: unknown, state: LIVE_LAUNCH });
 const REORG = object({ block: int, rollbacks: int });
-const RESET = object({ reason: str, head: HEAD });
+const RESET = object({ reason: str, head: HEAD, resetGen: optional(int) });
 
 export function streamPath(q              = {})         {
   return indexerPath.stream(q);
@@ -37,7 +37,7 @@ export function decodeStreamFrame(event        , data         , id         )    
     case "reorg":
       return { event, data: decode(REORG, data) };
     case "reset":
-      return { event, data: decode(RESET, data) };
+      return id === undefined ? { event, data: decode(RESET, data) } : { event, id, data: decode(RESET, data) };
     default:
       return null;
   }

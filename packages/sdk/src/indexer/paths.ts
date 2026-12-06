@@ -30,6 +30,10 @@ export const INDEXER_ROUTES = {
   devTrades: { pattern: "/floor-amm/launches/<launch>/dev", keys: ["limit"] },
   burns: { pattern: "/floor-amm/launches/<launch>/burns", keys: ["limit", "before", "wallet"] },
   deals: { pattern: "/floor-amm/launches/<launch>/deals", keys: [] },
+  agencyDeals: { pattern: "/floor-amm/launches/<launch>/agency-deals", keys: [] },
+  agencyDeal: { pattern: "/floor-amm/agency-deals/<deal>", keys: [] },
+  agencyInbox: { pattern: "/floor-amm/agencies/<wallet>/deals", keys: [] },
+  kolAgencyDeals: { pattern: "/floor-amm/kols/<wallet>/agency-deals", keys: [] },
   launchLocks: { pattern: "/floor-amm/launches/<launch>/locks", keys: [] },
   marks: { pattern: "/floor-amm/launches/<launch>/marks", keys: ["limit", "before"] },
   price: { pattern: "/floor-amm/launches/<launch>/price", keys: [] },
@@ -54,7 +58,8 @@ export const INDEXER_ROUTES = {
   firsts: { pattern: "/floor-amm/wallets/<wallet>/firsts", keys: [] },
   walletStats: { pattern: "/floor-amm/wallets/<wallet>/stats", keys: [] },
   cobuys: { pattern: "/floor-amm/wallets/<wallet>/cobuys", keys: ["limit"] },
-  firstsMany: { pattern: "/floor-amm/wallets/firsts", keys: ["wallets"] },
+  firstsMany: { pattern: "/floor-amm/wallets/firsts", keys: ["wallets", "fields"] },
+  positionsMany: { pattern: "/floor-amm/wallets/positions", keys: ["wallets"] },
   claimView: { pattern: "/floor-amm/claims/<wallet>", keys: ["limit", "cursor"] },
   people: { pattern: "/floor-amm/referrals/<wallet>/people", keys: ["limit", "cursor", "person"] },
   referralLaunches: { pattern: "/floor-amm/referrals/<wallet>/launches", keys: ["launch", "limit", "cursor"] },
@@ -96,6 +101,8 @@ export const INBOX_PAGE_MAX = 500;
 export const PRESET_FILTER_MAX = 16;
 
 export const FIRSTS_MAX = 100;
+
+export const POSITIONS_WALLETS_MAX = 100;
 
 export const TRADED_WALLETS_MAX = 100;
 
@@ -352,6 +359,10 @@ export const indexerPath = {
 
   burns: (id: string, q: Page & { wallet?: string } = {}): string => launchPath(id, `/burns${query({ limit: q.limit, before: q.before, wallet: q.wallet })}`),
   deals: (id: string): string => launchPath(id, "/deals"),
+  agencyDeals: (id: string): string => launchPath(id, "/agency-deals"),
+  agencyDeal: (deal: string): string => `/floor-amm/agency-deals/${seg(deal)}`,
+  agencyInbox: (agency: string): string => `/floor-amm/agencies/${seg(agency)}/deals`,
+  kolAgencyDeals: (kol: string): string => `/floor-amm/kols/${seg(kol)}/agency-deals`,
   launchLocks: (id: string): string => launchPath(id, "/locks"),
   marks: (id: string, q: Page = {}): string => launchPath(id, `/marks${query({ limit: q.limit, before: q.before })}`),
   price: (id: string): string => launchPath(id, "/price"),
@@ -405,9 +416,15 @@ export const indexerPath = {
   walletStats: (w: string): string => walletPath(w, "/stats"),
 
   cobuys: (w: string, q: { limit?: number } = {}): string => walletPath(w, `/cobuys${query({ limit: q.limit })}`),
-  firstsMany: (wallets: readonly string[]): string => {
+
+  firstsMany: (wallets: readonly string[], q: { fields?: "floorTrade" } = {}): string => {
     if (wallets.length === 0 || wallets.length > FIRSTS_MAX) throw new RangeError(`1..${FIRSTS_MAX} wallets`);
-    return `/floor-amm/wallets/firsts${query({ wallets })}`;
+    return `/floor-amm/wallets/firsts${query({ wallets, fields: q.fields })}`;
+  },
+
+  positionsMany: (wallets: readonly string[]): string => {
+    if (wallets.length === 0 || wallets.length > POSITIONS_WALLETS_MAX) throw new RangeError(`1..${POSITIONS_WALLETS_MAX} wallets`);
+    return `/floor-amm/wallets/positions${query({ wallets })}`;
   },
   claimView: (w: string, q: WalletPage = {}): string => `/floor-amm/claims/${seg(w)}${query({ limit: q.limit, cursor: q.cursor })}`,
 

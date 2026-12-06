@@ -72,6 +72,8 @@ rest = left;
 
 For raw logs and accounts, skip the indexer: `decodeLogV2` (EVM logs) and `decodeEventData` (Solana events) decode events; `@floorlaunchpad/sdk/v2/layouts` decodes Solana accounts. Every decoder is exact and throws on a length mismatch.
 
+A raw `Trade` event names what the program saw; an indexer trade body names the person, so their `trader` and `recipient` can differ. On EVM, for a trade through a FloorRouter, the indexer reads the router's own `Bought` / `Sold` event; to do the same yourself, see [docs/router.md](router.md). On both chains, a trade that a trading app sent names the app in `via` and the person in `viaSigner`; when `viaSigner` is set, the body's `trader` is that person.
+
 ## Trade
 
 A bot that trades builds the same transactions as an aggregator: see [docs/aggregator.md](aggregator.md). Run the quote against fresh launch state just before you send, and set `slippageBps` for the time between the quote and the block.
@@ -79,7 +81,7 @@ A bot that trades builds the same transactions as an aggregator: see [docs/aggre
 ## Things to know
 
 - Neither buys nor sells can be paused, so a bot that stops quoting is not waiting on a switch.
-- Launch ids are the pool's id: a uint256 decimal string on EVM, the `Launch` account address on Solana. A token address also works for reads.
+- Launch ids: FloorAmm's `launchId` on EVM (a uint256, as its decimal string), the `Launch` account address on Solana. A token address also works for reads.
 - The SDK never signs or sends.
 
 See also: [README](../README.md).

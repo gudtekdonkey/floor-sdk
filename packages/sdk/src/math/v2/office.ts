@@ -101,6 +101,13 @@ export function checkMerge(nA: number, capA: number, nB: number, capB: number, p
   return ok(cap);
 }
 
+export function checkMergeValue(uFrom: bigint, vFrom: bigint, uTo: bigint, vTo: bigint): OfficeResult<null> {
+  if (uTo > 0n && vTo === 0n) return no("ZeroValue");
+  const all = mergeUnits(uFrom, uFrom, vFrom, uTo, vTo);
+  if (!all.ok) return no(all.err);
+  return uTo + all.value > U128_MAX ? no("Overflow") : ok(null);
+}
+
 export const checkUnlocked = (merging: boolean): OfficeResult<null> => (merging ? no("MergeLocked") : ok(null));
 
 export type MergePage = { moved: number; shareFrom: number; leftAfter: number; last: boolean };

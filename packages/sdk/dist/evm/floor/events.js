@@ -3,7 +3,7 @@
 import { checksumAddress } from "../abi.js";
 import { decodeEventLog, itemTopic } from "../items.js";
 
-import { LEGACY_CLAIMED_TOPIC, LEGACY_EVENTS, normalizeLegacyClaimed } from "./legacy-events.js";
+import { LEGACY_CLAIMED_TOPIC, LEGACY_EVENTS, LEGACY_REF_SLICES_TOPIC, normalizeLegacy } from "./legacy-events.js";
 import { FLOOR_AMM_ABI, FLOOR_AMM_UNFROZEN_EVENTS, FLOOR_ZAP_ABI } from "./iface.js";
 
        
@@ -29,7 +29,7 @@ for (const i of ALL.filter((i) => i.type === "event").reverse()) {
     });
 }
 
-export const FLOOR_LEGACY_EVENT_TOPICS                         = { Claimed: LEGACY_CLAIMED_TOPIC };
+export const FLOOR_LEGACY_EVENT_TOPICS                         = { Claimed: LEGACY_CLAIMED_TOPIC, RefSlices: LEGACY_REF_SLICES_TOPIC };
 
 export function decodeFloorLog(log     , from                    )                       {
   if (from && (!log.address || !from.some((a) => a.toLowerCase() === log.address .toLowerCase()))) return null;
@@ -37,7 +37,7 @@ export function decodeFloorLog(log     , from                    )              
   if (!d) {
     const old = decodeEventLog(LEGACY_EVENTS, log);
     if (!old) return null;
-    const e                = { ...old, args: normalizeLegacyClaimed(old.args), legacy: true };
+    const e                = { ...old, args: normalizeLegacy(old.name, old.args), legacy: true };
     return log.address ? { ...e, address: checksumAddress(log.address) } : e;
   }
   if (UNFROZEN().has((log.topics[0] ?? "").toLowerCase())) d.unfrozen = true;

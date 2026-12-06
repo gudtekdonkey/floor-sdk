@@ -8,6 +8,9 @@ import { freshRegistryPrice } from "../../registryPrice.ts";
 import type { RegistryPrice } from "../../registryPrice.ts";
 import type { EvmCall } from "../evm.ts";
 import { evmSignature } from "../../generated/index.ts";
+import { splitSignature } from "../press.ts";
+import { EVM_TOKEN_SCALE } from "../market-evm.ts";
+import { MAX_MEMBERS } from "../../math/v2/team.ts";
 
 export { claimV2Call, CLAIM_HOLDER_EVM, CLAIM_KNOWN_V2_EVM, creditBackingCall, optInCall, viewCall, decodeTeamShareOf } from "../evm.ts";
 export type { EvmCall } from "../evm.ts";
@@ -28,6 +31,8 @@ export const EVM_V2_TX = {
   dealEscrowRefund: evmSignature("dealEscrowRefund"),
   dealEscrowCancel: evmSignature("dealEscrowCancel"),
   unlockCreatorBuy: evmSignature("unlockCreatorBuy"),
+
+  burnV2: evmSignature("burnV2"),
   claim: evmSignature("claim"),
 
   teamShareBuy: evmSignature("teamShareBuy"),
@@ -143,6 +148,25 @@ export function teamSlotAddDealCall(p: { floorAmm: string; launchId: bigint; mem
 }
 
 export const unlockCreatorBuyCallV2 = (p: { floorAmm: string; launchId: bigint }): EvmCall => call(p.floorAmm, EVM_V2_TX.unlockCreatorBuy, [p.launchId]);
+
+export function burnCall(p: {
+  floorAmm: string; launchId: bigint; place?: number; teamAmount?: bigint; walletAmount?: bigint; permit?: { deadline: bigint; signature: string };
+}): EvmCall {
+  const team = p.teamAmount ?? 0n, wallet = p.walletAmount ?? 0n, place = p.place ?? 0;
+  if (p.launchId <= 0n) throw new RangeError("burnV2: launchId > 0");
+  if (team < 0n || wallet < 0n) throw new RangeError("burnV2: amounts ≥ 0");
+  if (team === 0n && wallet === 0n) throw new RangeError("burnV2: nothing to burn");
+  if (team % EVM_TOKEN_SCALE !== 0n) throw new RangeError("burnV2: teamAmount is whole math units (10^12 chain units)");
+  if (!Number.isInteger(place) || place < 0 || place >= MAX_MEMBERS) throw new RangeError(`burnV2: place is 0..${MAX_MEMBERS - 1}`);
+  if (p.permit !== undefined && wallet === 0n) throw new RangeError("burnV2: a permit with no wallet part");
+  if (p.permit !== undefined && p.permit.deadline <= 0n) throw new RangeError("burnV2: a permit needs a deadline");
+  const zero = new Uint8Array(32);
+  const sig = p.permit === undefined ? null : splitSignature(p.permit.signature);
+  return call(p.floorAmm, EVM_V2_TX.burnV2, [
+    p.launchId, BigInt(team === 0n ? 0 : place), team, wallet,
+    p.permit?.deadline ?? 0n, BigInt(sig?.v ?? 0), sig === null ? zero : hexToBytes(sig.r), sig === null ? zero : hexToBytes(sig.s),
+  ]);
+}
 
 export const EVM_V2_TX_ONE_PRESS = {
   teamShareBuyAndClaim: evmSignature("teamShareBuyAndClaim"),

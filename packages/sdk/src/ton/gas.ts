@@ -32,8 +32,8 @@ export const TON_CLAIM_COST_CONSTS = {
   HOP_MSG_CELLS: 4n,
   ACCOUNT_STATE_BITS: 33200n,
   ACCOUNT_STATE_CELLS: 68n,
-  LAUNCH_STATE_BITS: 872700n,
-  LAUNCH_STATE_CELLS: 1353n,
+  LAUNCH_STATE_BITS: 874700n,
+  LAUNCH_STATE_CELLS: 1358n,
   QUOTE_STATE_BITS: 20000n,
   QUOTE_STATE_CELLS: 50n,
   RENT_SECONDS: 31536000n,
@@ -203,7 +203,23 @@ export function childEach(c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint {
 export function pushChildMin(family: 3 | 4, n: number, c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint {
   if (family !== 3 && family !== 4) throw new RangeError("family: 3 (account) or 4 (trader)");
   if (!Number.isInteger(n) || n < 1 || n > 32) throw new RangeError("owners: 1..32");
-  const factoryGas = gasCost(c, K.FACTORY_OP_UNITS) + hopFwd(c);
   const each = BigInt(n) * childEach(c);
-  return family === 4 ? each + factoryGas : each + gasCost(c, K.FAN_UNITS) + pushEach(c) + factoryGas;
+  return family === 4 ? each + factoryGas(c) : each + gasCost(c, K.FAN_UNITS) + pushEach(c) + factoryGas(c);
+}
+
+export function factoryGas(c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint { return gasCost(c, K.FACTORY_OP_UNITS) + hopFwd(c); }
+
+export function fanEach(c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint {
+  return gasCost(c, K.FAN_UNITS) + hopFwd(c) + jettonValue(c) + bookValue(c);
+}
+
+export const TON_PUSH_BATCH_MAX = 250;
+
+export function bindHandleMinValue(n: number, c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint {
+  if (!Number.isInteger(n) || n < 1 || n > TON_PUSH_BATCH_MAX) throw new RangeError(`launches: 1..${TON_PUSH_BATCH_MAX}`);
+  return BigInt(n) * fanEach(c) + factoryGas(c);
+}
+
+export function defaultBindHandleValue(n: number, c: TonGasConfig = TON_MAINNET_GAS_CONFIG): bigint {
+  return (bindHandleMinValue(n, c) * 11n) / 10n;
 }

@@ -306,6 +306,7 @@ export interface RefSlicesEvent {
   traderParts: bigint[];
   creatorParts: bigint[];
   og: number;
+  refWallet: string | null;
 }
 
 export interface GenesisRaiseBoughtEventV2 {
@@ -345,7 +346,7 @@ export type FloorEventV2Typed =
   | { name: "HolderPositionClosed"; fields: HolderPositionClosedEventV2 }
   | { name: "HolderIndexRolled"; fields: HolderIndexRolledEventV2 }
   | { name: "DeadSynced"; fields: DeadSyncedEventV2 }
-  | { name: "RefSlices"; fields: RefSlicesEvent }
+  | { name: "RefSlices"; fields: RefSlicesEvent; legacy?: true }
   | { name: "GenesisRaiseBought"; fields: GenesisRaiseBoughtEventV2 };
 
 export const decodePresetRowV2Typed = (d: Uint8Array): PresetRowV2Account => decodeAccountV2("PresetRowV2", d) as PresetRowV2Account;

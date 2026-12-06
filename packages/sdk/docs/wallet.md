@@ -20,7 +20,7 @@ import { decodeLogV2 } from "@floorlaunchpad/sdk/v2/evm";
 const ev = decodeLogV2({ topics, data }); // { name, fields } or null
 ```
 
-Both decoders are exact. A body with bytes left over, or too few, throws rather than guess, so a wallet never shows a half-read event as a real one. A log that is not a FLOOR event returns `null`.
+Both decoders are exact. A body with bytes left over, or too few, throws rather than guess, so a wallet never shows a half-read event as a real one. A log that is not a FLOOR event returns `null`. `decodeLogV2` reads FloorAmm's events only: for a FloorRouter's `Bought` / `Sold`, and who a routed trade is for, see [docs/router.md](router.md).
 
 ## Explain a failure
 
@@ -39,7 +39,7 @@ The program has one claim for everything a wallet is owed: the creator's fee sha
 ```ts
 import { claimV2Call } from "@floorlaunchpad/sdk/v2/evm";
 
-const call = claimV2Call({ floorAmm, wallet, types: bits, quotes: [quoteCoin] });
+const call = claimV2Call({ floorAmm, wallet, types: bits, quotes: [quoteCoin] }); // floorAmm: FLOOR_AMM_ADDRESS (@floorlaunchpad/sdk/evm/chains), one address on every chain
 // { to, data }: the wallet signs and sends it
 ```
 

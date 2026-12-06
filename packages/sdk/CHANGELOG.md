@@ -2,6 +2,145 @@
 
 All notable changes to `@floorlaunchpad/sdk`. The version follows semver; while the major number is 0, a minor bump may rename or remove an export and a patch bump never does.
 
+## 0.8.2
+
+0.8.2 carries the Agency Deal; a trade names the trading app that sent it; `RefSlices` names the wallet whose trader referrers
+a trade paid; the dev burn on EVM in one call, with the wallet part; and the price of a TON `bind_handle`. The trade naming
+changes nothing in the program. The Agency Deal needs the program build that carries it, and `burnV2` the FloorAmm upgrade that
+adds it (a timelocked upgrade of every EVM chain); until it runs, the call reverts and `burnTeamV2` stays. `RefSlices.refWallet`
+needs the upgrade it ships with, on Solana and every EVM chain; until it runs, and for every event emitted before it,
+`RefSlices` has its earlier shape, which this SDK still decodes (`refWallet` null). Everything in 0.8.1 holds.
+
+One-sided Office merge (needs the same timelocked upgrade as the Office hop). Added: `findOfficeIdWithPrefix` (an `office_id` whose Office address starts with a prefix, default `CLAN`; injectable id source,
+`maxTries` bound, `seededOfficeIdSource` for tests; `office_open` takes any non-zero id, so the program is unchanged) and
+`OFFICE_VANITY_PREFIX`; `officeProposeMergeIntoCall`, `officeMergeAbsentBCall`, `officeMergeAbsentACall` (EVM calldata) and
+`officeProposeMergeIntoInstruction`, `officeMergeAbsentBInstruction`, `officeMergeAbsentAInstruction` (Solana; A absent takes a
+`bPositions` group list and no value blocks); `OfficeAccount.mergeInto` / `mergeLeft` and `MERGE_KEPT_ALONE` / `MERGE_KEPT_NEW`
+(merge roles 3 and 4). `decodeOffice` reads the two fields from bytes that are zero in every account written before. The recorded
+IDL / ABI prints are re-recorded after the chain lanes merge. A merge's absent Office on Solana now refuses `OfficeNotMember` where it
+refused `BadAccount`.
+
+Added:
+
+- The Agency Deal (one agency, up to 10 KOLs, each with its own share): `math/v2/escrowAgency` (the money order, the roster and
+  state checks), `v2/agencySolana` and `v2/agencyEvm` (account and view decoders, event decoders, builders on both chains),
+  `v2/agency` (`agencyDealStatus`, `agencyDealPreview`, the offer's per-KOL split).
+
+- `via` and `viaSigner` on every indexer trade body (`TRADE`, `PAGED_TRADE`, the stream's trade frame). `via` is the trading
+  app that sent the trade, read from the transaction (`"gmgn"`, `"fomo"`, `"terminal"`, `"okx"`), or null for a direct
+  trade. `viaSigner` is the person who put the app trade's input in (the tokens a sell sold, the money a buy paid), named
+  only where the transaction proves it, else null; it is spelled as the body's own addresses are (EVM: checksummed). Both
+  chains. Both are optional, so this SDK still reads an indexer that serves neither.
+- `viaRoute` on the same bodies: the app whose router carried the trade where it is another app's (`"gmgn"` for a fomo
+  trade sent through GMGN's router, which is then `via: "fomo"`), else null. Optional, as `via` is.
+- An app trade reads as a direct trade does, on every indexer route: its `trader` is `viaSigner` where one is proven (else
+  the app's router or adapter stays), and its `recipient` is who got the trade's output where the program wrote the app's
+  router there and the transaction shows the one wallet it passed all of it to (else what the program wrote). Trade lists,
+  wallet pages, boards and partner `maker`s count that trader.
+- `burnCall({ floorAmm, launchId, place?, teamAmount?, walletAmount?, permit? })` (`@floorlaunchpad/sdk/v2/tx`, `evm`
+  namespace): FloorAmm `burnV2(launchId, place, teamAmount, walletAmount, permitDeadline, v, r, s)`, Solana `burn_tokens`'
+  twin. `teamAmount` burns the place's team part (its Team Buy part first, then its Team Share bought) and must be a whole
+  math unit (a multiple of 10^12 chain units, as before). `walletAmount` burns the sender's own tokens and may be any
+  amount: it has no whole-unit rule. `place` is sent 0 when there is no team part. One `TokensBurnedV2` per call (`role` 0 for
+  a holder with no place, `fromWallet` the wallet part). Named without `V2`.
+- `burnPermitTypedData(...)` (`@floorlaunchpad/sdk/v2/press`): the EIP-2612 permit of exactly `walletAmount` to FloorAmm that
+  `burnCall`'s `permit` carries, so a first burn needs no approve transaction. Without `permit`, the sender's allowance to
+  FloorAmm must already cover the wallet part.
+- TON (`@floorlaunchpad/sdk/ton`): `fanEach`, `factoryGas`, `bindHandleMinValue(n)` (`n x fanEach + factoryGas`, n from 1 to
+  250, else `RangeError`) and `defaultBindHandleValue(n)` (the same with a x11/10 margin, as `push_child_code`). The factory
+  keeps any surplus of a `bind_handle`, so the margin stays small.
+- `FLOOR_ROUTER_ERRORS` (`@floorlaunchpad/sdk/errors`): every FloorRouter error signature, the interface's and the
+  implementation's own, held to the router's compiled ABI.
+- `@floorlaunchpad/sdk-evm` re-exports `v2Devbuy` (`ownProofOf`, `routedPerson`, `devBuyFromTrade`, `memberSoldFromTrade`),
+  the readers of a routed EVM trade. Only `@floorlaunchpad/sdk-solana` re-exported it before; both chain packages do now.
+- `refWallet`, the last field of `RefSlices` on both chains: the wallet whose trader referrers the trade's `traderParts` paid
+  (EVM: the trade's beneficiary when it has a trader referrer, else the transaction's origin; Solana: the `trader` of the
+  `TraderRef` the program accepted); the zero address (Solana: the default key) when every `traderParts` word is 0. Credit
+  a trade's trader referrals to it; no transaction read is needed. Typed `string | null` (`RefSlicesEvent`,
+  `SolRefSlicesFields`, `EvmRefSlicesFields`): null on the earlier event.
+- `launchPrices(book)` (`LaunchPrices`, `@floorlaunchpad/sdk/math/v2/display`): a launch's opening price, price and floor,
+  exact on both chains for a quote of any decimals, from the math `Book` or EVM's `decodeLaunchBook`. `LaunchDisplayV2.prices`
+  carries it. Read it instead of the `p0X64` / `priceX64` / `floorX64` of EVM's `launchState`, `LaunchCreated` and
+  `Graduated`: those are whole steps, so a Moonshot token in WBTC reads 3 where its price is 3.84. Trades always used the
+  exact price.
+- EVM contracts publish a launch's exact prices themselves: the new view `launchPricesE36(uint256 launchId)` returns
+  `(p0E36, priceE36, floorE36)`, the opening price, the price and the floor, for a quote of any decimals. Quote coins per token =
+  value / 10^(36 + the quote's decimals). `launchPricesE36Call(id)` and `decodeLaunchPricesE36(data)`
+  (`@floorlaunchpad/sdk/v2/evm`). It needs the same timelocked upgrade as `burnV2`; until a chain has run it the call reverts
+  there, and `launchPricesE36(decodeLaunchBook(...))` gives the same three values on every build. `sqrtPriceE36(sqrt)` gives the
+  same unit for a `Trade`'s `sqrtAfter` and `sqrtF`. `launchState`, `launchBook` and every event are unchanged by it.
+- `exactPriceX64(sqrt)` (same module): a square-root price as a Q64.64 price with no upper limit.
+  `priceX64` stays as the program computes it, limited to 128 bits.
+- BTC and ETH quotes in the quote lists (`CHAIN_ROWS`, `quotesOf`, `findQuote`, `quoteDecimals`), with the new row kind
+  `"crypto"`: cbBTC, WBTC and WETH on Solana (WBTC and WETH are Wormhole's), WBTC on Ethereum and Arbitrum, cbBTC on Base, BTCB
+  on BNB Chain, UBTC on HyperEVM, cirBTC on Arc. BTCB has 18 decimals, the others 8: read `decimals` from the row. A quote here
+  is not yet a listed one: governance lists each in its chain's registry after this release, so read the registry
+  (`readQuotes`) before a create.
+
+Changed:
+
+- `buildBindHandle`'s `value` is optional and defaults to `defaultBindHandleValue(launches.length)`.
+- `burnTeamV2` and `TokensBurnedV2` are unchanged in ABI and topic; on chain they move to FloorAmm's last module with the
+  upgrade (the decoders read the same topic).
+- EVM `RefSlices` has a new topic: `RefSlices(uint256,address,uint256[3],uint256[3],uint8,address)`, `0x2a60e61c…b109`
+  (`v2EventTopic("RefSlices")`, `decodeLogV2`). The earlier event, `RefSlices(uint256,address,uint256[3],uint256[3],uint8)`
+  (`0x70230bb5…02f2`, `FLOOR_LEGACY_EVENT_TOPICS.RefSlices`), still decodes by its own topic: `decodeFloorLog` gives
+  `RefSlices` with `refWallet: null` and `legacy: true`, and `decodeEvmLog` names it `RefSlices` too (never `RefSlicesV1`).
+  A log filter for `RefSlices` takes both topics until every log it reads comes after the upgrade.
+- Solana `RefSlices` grows from 113 to 145 body bytes. `decodeEventDataV2` reads a body of exactly 113 bytes as the earlier
+  event (`legacy: true`, `refWallet: null`) and still throws on any other length; `encodeEventDataV2` writes it when
+  `refWallet` is null or absent. `APPENDED_FIELDS` (`@floorlaunchpad/sdk/v2/events`) lists each field a shorter body lacks.
+
+Fixed:
+
+- `evm/chains.ts` type-checks under `tsc --strict` (TypeScript 5.8): `floorRouterAddressV2`'s slot is a plain `Uint8Array`
+  and the router book casts through `unknown`. No change at run time.
+- `decodeEvmProgramError` names every FloorRouter revert (`FLOOR_ROUTER_ERRORS`, `@floorlaunchpad/sdk/errors`). `BadPath`,
+  `ApproveFailed`, `TransferFailed`, `RefundFailed` and `NoRouterCode` decoded to null before. `FLOOR_ROUTER_ABI` carries the
+  implementation's own four errors as well (`NoRouterCode`, `ApproveFailed`, `TransferFailed`, `RefundFailed`).
+- `encodeRouterSwap` refuses a buy `amountIn` other than 0 with a `BadValue` message, the contract's own error for it
+  (it said `BadPath`); a buy `tokenIn` other than the sell's `tokenOut` stays `BadPath`.
+- `nextBuyPriceX64`, `bestBidPriceX64V2`, the burn preview's floor and the dev buy's price no longer stop at 128 bits, which
+  understated them for a very cheap quote with 18 or more decimals.
+- The indexer's `/v2/dex/summary` gives the price of a launch quoted in another FLOOR token at that token's decimals, and
+  answers `not_indexed` while a quote's decimals are unread. It read them as 0.
+
+Changed:
+
+- `memberSoldFromTrade` never takes the quote's `recipient` as the seller: anyone can sell their own tokens with the proceeds
+  sent to a Team member. The `trader` (the program's caller, whose tokens the program takes) counts first. A new optional
+  fifth argument, `sold(wallet)` (`memberSoldFromTrade(t, seats, same?, own?, sold?)`), is the caller's proof of whose own
+  tokens the sell sold: where the `trader` holds no place, the Team members it names count, the lowest place first, so a
+  member's sell through a router or an aggregator is still seen. Without it, only the `trader` counts; a `sold` that is not
+  a function is ignored. The indexer's `launches/<id>/member-sold` uses the proof.
+- The FloorRouter build that trades for its caller (`forCaller: true` in `FLOOR_ROUTER_ADDRESSES`) is deployed on every
+  EVM chain. Route new trades through it: its `Trade` names the caller as the `trader` on buys and sells. The earlier build
+  names itself as the `trader`; it stays booked for trades already made. The docs no longer say to check for code at the
+  newer build's address first.
+- Docs: `docs/router.md` is the one page on FloorRouter: which build to call and how to get its address
+  (`FLOOR_ROUTER_SLOTS_FOR` for the newer build), what `Trade.trader`, `Trade.recipient`, `Bought.to` and `Sold.to` name for
+  each call shape (a contract caller and a smart account too), how to read the person behind a routed `Trade` (`ownProofOf`,
+  `routedPerson`), the router's reverts, the `sellWithPermit` permit, the Squid hooks, referrals and the indexer's `via` /
+  `viaSigner` / `viaRoute`. The README, `docs/aggregator.md`,
+  `docs/frontend.md`, `docs/bot.md` and `docs/wallet.md` point to it. `docs/aggregator.md` no longer says a multi-hop route's
+  pass-through hops (every hop but a buy's last and a sell's first) are under the router's name in the raw logs: through the
+  newer build their raw `Trade.trader` is the router's caller, and only `Trade.recipient` is the router (through the earlier
+  build both are the router). `routedPerson` and the indexer still count a pass-through hop as the FloorRouter's.
+  Its quote example passes `chainId`, which every EVM route needs. `memberSoldFromTrade` takes the proof as its fourth argument
+  (the 0.8.1 entry said fifth). `docs/bot.md` no longer calls a launch id a pool's id.
+- The stream's reset generation: `resetGen` on the `hello` and `reset` frames (optional), and the `id` of a history-wide
+  `reset` frame (`<tip>:-2:<resetGen>`, resumable; a per-connection reset has none). `HEALTH.stream` (optional):
+  `{ oldest, epoch, resetGen }`, the values a hello written at that moment carries. All optional, so this SDK still reads an
+  indexer that serves none of them.
+- Many wallets' positions in one read: `positionsMany(wallets)` (path `floor-amm/wallets/positions?wallets=`, at most
+  `POSITIONS_WALLETS_MAX` = 100 wallets, 1 at least, else a `RangeError`), `readPositionsMany`, the body `POSITIONS_MANY`
+  (`{ indexed, wallets: { <wallet as asked>: [{ launch, token, quote, tokens }] } }`): each wallet's rows are its
+  `wallets/<w>/positions` rows; a wallet asked twice (or in another case on EVM) is answered once, under its first spelling.
+- `firstsMany(wallets, { fields: "floorTrade" })` (path `floor-amm/wallets/firsts?wallets=…&fields=floorTrade`), and the same
+  `fields` on the client's `firstsMany` and on `readFirstsMany`: the indexer answers each wallet's first FLOOR trade from its
+  own rows and asks no node, so `firstActivityAt` is null (not read). Any other `fields` value is a 400. Without `fields` the
+  path and the answer are unchanged.
+
 ## 0.8.1
 
 FloorRouter is the any-coin path on EVM, and the SDK books its instances. Nothing in the program changes; use it against the same

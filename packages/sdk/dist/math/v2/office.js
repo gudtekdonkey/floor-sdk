@@ -99,6 +99,13 @@ export function checkMerge(nA        , capA        , nB        , capB        , p
   return ok(cap);
 }
 
+export function checkMergeValue(uFrom        , vFrom        , uTo        , vTo        )                     {
+  if (uTo > 0n && vTo === 0n) return no("ZeroValue");
+  const all = mergeUnits(uFrom, uFrom, vFrom, uTo, vTo);
+  if (!all.ok) return no(all.err);
+  return uTo + all.value > U128_MAX ? no("Overflow") : ok(null);
+}
+
 export const checkUnlocked = (merging         )                     => (merging ? no("MergeLocked") : ok(null));
 
 export function mergeStep(capB        , left        )                          {

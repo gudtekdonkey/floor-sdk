@@ -119,6 +119,8 @@ const part = (leg: bigint, bps: number): bigint => (bps === 0 || leg === 0n ? 0n
 
 export const proofInitial = (needsProof: boolean): number => (needsProof ? PROOF_WAITING : PROOF_NONE);
 
+export const releasesAtLock = (kind: number, needsProof: boolean): boolean => kind === STEP_UPFRONT && !needsProof;
+
 export function proofView(state: number, ends: bigint, now: bigint): ProofView {
   if (state === PROOF_NONE) return "None";
   if (state === PROOF_SUBMITTED || state === PROOF_RESUBMITTED) return now >= ends ? "Armed" : "Open";

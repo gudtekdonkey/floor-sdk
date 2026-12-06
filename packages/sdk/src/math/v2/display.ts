@@ -6,7 +6,7 @@ import { KIND_BONDING, KIND_TAIL, MAX_WALK_STEPS, bidMoneyOf, feesAt, feesNow, n
 export { bidMoneyOf, placeMoney, vaultV2 };
 import type { Book } from "./book.ts";
 import { LEG_BACKING, LEG_FLOOR, LEG_HOLDER, LEG_PLATFORM, LEG_TEAM } from "./fees.ts";
-import { FRAC, priceX64 } from "./sqrt.ts";
+import { FRAC } from "./sqrt.ts";
 import type { Sqrt } from "./sqrt.ts";
 import { quoteBookBuy, quoteBookSell } from "./trade.ts";
 import type { BookBuy, BookSell } from "./trade.ts";
@@ -14,7 +14,15 @@ import { U64_MAX, U128_MAX, isqrt } from "./wide.ts";
 
 export const nextBuySqrt = (b: Book): Sqrt => nextAskSqrt(b) ?? b.sqrtP;
 
-export const nextBuyPriceX64 = (b: Book): bigint => priceX64(nextBuySqrt(b));
+export const exactPriceX64 = (s: Sqrt): bigint => (s * s) >> BigInt(2 * FRAC - 64);
+
+export const nextBuyPriceX64 = (b: Book): bigint => exactPriceX64(nextBuySqrt(b));
+
+export interface LaunchPrices { p0X64: bigint; priceX64: bigint; floorX64: bigint }
+export function launchPrices(b: { sqrtP: Sqrt; sqrtF: Sqrt; ranges: readonly { sqrtA: Sqrt }[] }): LaunchPrices {
+
+  return { p0X64: exactPriceX64(b.ranges[0]?.sqrtA ?? 0n), priceX64: exactPriceX64(b.sqrtP), floorX64: exactPriceX64(b.sqrtF) };
+}
 
 export function marketCapV2(b: Book, liveSupply: bigint): bigint {
   if (liveSupply < 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: u64 math units`);
@@ -35,7 +43,7 @@ export function dexLiquidityOfParts(bidMoney: bigint, place: bigint): bigint {
 
 export function bestBidPriceX64V2(b: Book): bigint | null {
   const s = nextBidSqrt(b);
-  return s === null ? null : priceX64(s);
+  return s === null ? null : exactPriceX64(s);
 }
 
 export const isGraduatedV2 = (b: Book): boolean => b.graduated;
@@ -131,6 +139,8 @@ export function stackViewV2(b: Book): StackViewV2 {
 
 export interface LaunchDisplayV2 {
   nextBuyPriceX64: bigint;
+
+  prices: LaunchPrices;
   marketCap: bigint;
   dexLiquidity: bigint;
   graduated: boolean;
@@ -138,7 +148,7 @@ export interface LaunchDisplayV2 {
   stack: StackViewV2;
 }
 export function launchDisplayV2(b: Book, liveSupply: bigint): LaunchDisplayV2 {
-  return { nextBuyPriceX64: nextBuyPriceX64(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
+  return { nextBuyPriceX64: nextBuyPriceX64(b), prices: launchPrices(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
 }
 
 export type ExactOutErrorCode = "Zero" | "Overflow" | "OutOfReach";

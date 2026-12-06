@@ -198,6 +198,12 @@ const TRADE_FIELDS = {
   tx: str,
   txnIndex: int,
   eventIndex: int,
+
+  via: optional(nullable(str)),
+
+  viaSigner: optional(nullable(str)),
+
+  viaRoute: optional(nullable(str)),
 };
 export const TRADE = object(TRADE_FIELDS);
 export type Trade = Infer<typeof TRADE>;
@@ -625,6 +631,28 @@ export const SEAT_AGENCY = object({ place: int, key: str, agency: str, agencyBps
 export const DEALS = object({ indexed, launch: str, deals: array(DEAL), seatAgencies: array(SEAT_AGENCY) });
 export type Deals = Infer<typeof DEALS>;
 
+const AGENCY_SPLIT = object({ fee: big, refs: array(big), tiers: array(nullable(str)), feeRest: big, agencyTotal: big, parts: array(big), dust: big });
+export const AGENCY_STEP = object({
+  step: int, kind: int, amount: big, target: big, armedAt: big, armedValue: nullable(big), released: bool, releasedAt: nullable(int), releasedTx: nullable(str), value: nullable(big),
+  split: nullable(AGENCY_SPLIT), proof: nullable(object({ state: int, by: str, hash: str, ends: big })),
+});
+export const AGENCY_PLACE = object({ place: int, payee: str, bps: int, required: bool, paid: big, owed: big, last: nullable(object({ name: str, timestamp: int, tx: str })) });
+
+export const AGENCY_DEAL = object({
+  deal: str, launch: str, launcher: str, agency: str, asset: str, isToken: bool, ref32: str, n: int, kinds: array(int), proofMask: int, agencyBps: int, feeBps: int,
+  requiredHash: str, nRequired: int, targets: array(big), amounts: array(big), total: big, expiry: big, openedAt: int,
+  status: int, end: int, back: nullable(big), cancelBy: int, cancelAgreed: int, state: str, stateCode: int,
+  roster: object({ locked: bool, nKols: int, kols: array(str), kolBps: array(int), requiredMask: int, lockedAt: big, volAtLock: big }),
+  steps: array(AGENCY_STEP), places: array(AGENCY_PLACE),
+});
+export type AgencyDealRow = Infer<typeof AGENCY_DEAL>;
+export const AGENCY_DEALS = object({ indexed, launch: str, deals: array(AGENCY_DEAL) });
+export type AgencyDeals = Infer<typeof AGENCY_DEALS>;
+export const AGENCY_DEAL_BODY = object({ indexed, deal: AGENCY_DEAL });
+export type AgencyDealBody = Infer<typeof AGENCY_DEAL_BODY>;
+export const AGENCY_WALLET_DEALS = object({ indexed, wallet: str, deals: array(AGENCY_DEAL) });
+export type AgencyWalletDeals = Infer<typeof AGENCY_WALLET_DEALS>;
+
 const LOCK_HOLDER = object({ wallet: str, place: nullable(int) });
 
 export const TEAM_BUY_LOCK = object({ kind: oneOf("teamBuy"), tokens: big, createdAt: int, unlocked: bool, unlockedAt: nullable(int), unlockAt: nullable(int), locked: big, claimed: big, holders: array(LOCK_HOLDER) });
@@ -789,6 +817,9 @@ export const FIRSTS_ROW = object({ firstActivityAt: nullable(int), firstFloorTra
 export type Firsts = Infer<typeof FIRSTS_ROW>;
 export const FIRSTS = object({ indexed, wallet: str, firstActivityAt: nullable(int), firstFloorTradeAt: nullable(int) });
 export const FIRSTS_MANY = object({ indexed, wallets: record(FIRSTS_ROW) });
+
+export const POSITIONS_MANY = object({ indexed, wallets: record(array(object({ launch: str, token: str, quote: str, tokens: big }))) });
+export type PositionsMany = Infer<typeof POSITIONS_MANY>;
 
 const PER_QUOTE = array(object({ quote: str, amount: big }));
 

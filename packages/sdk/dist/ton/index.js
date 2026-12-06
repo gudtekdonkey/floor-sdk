@@ -10,7 +10,7 @@ export * from "./governance.js";
 export * from "./quote-entry.js";
 export * from "./price.js";
 
-export { defaultClaimValue, pushChildMin, pushEach, childEach } from "./gas.js";
+export { defaultClaimValue, pushChildMin, pushEach, childEach, fanEach, factoryGas, bindHandleMinValue, defaultBindHandleValue } from "./gas.js";
 export * from "./book.js";
 export * from "./book-check.js";
 export * from "./wallet.js";

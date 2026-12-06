@@ -18,7 +18,7 @@ Read from your indexer with an injected `get` (see [bot guide](bot.md)). Launch 
 
 ## Quote and build
 
-Use the routing functions in [docs/aggregator.md](aggregator.md). For a single launch, find a one-hop path, quote it with `slippageBps` from the user's setting, and pass the result to `routeInstructionsV2` (Solana) or `evmRouteCallV2` (EVM). The wallet signs what you return.
+Use the routing functions in [docs/aggregator.md](aggregator.md). For a single launch, find a one-hop path, quote it with `slippageBps` from the user's setting, and pass the result to `routeInstructionsV2` (Solana) or `evmRouteCallV2` (EVM). The wallet signs what you return. On EVM, the quote needs the chain's `chainId`, and `evmRouteCallV2` needs the newer FloorRouter build's address (`forCaller: true`): see [docs/router.md](router.md).
 
 ## Things to know
 

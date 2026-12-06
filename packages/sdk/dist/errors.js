@@ -77,7 +77,7 @@ export const SOLANA_ERROR_NAMES = [
 
   "RefVolumeBookFull",
 
-  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge",
+  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge", "AgencyDealRoster", "AgencyDealState", "AgencyDealRequired",
 ]         ;
 
 export const SOLANA_ERROR_BASE = 6000;
@@ -96,7 +96,7 @@ const EXACT                                           = {
   OfficeNotMember: "NotAuthorized", OfficeNotController: "NotAuthorized", OfficeNotSeller: "NotAuthorized", OfficeControllerLeaves: "Locked", OfficeMergeLocked: "Locked",
   OfficeFull: "BadArgument", OfficeAlreadyMember: "BadArgument", OfficeShareSum: "BadArgument", OfficeOverShare: "BadArgument", OfficeNoCash: "BadArgument",
   OfficePositions: "BadArgument", OfficeZeroAmount: "BadArgument", OfficeZeroUnits: "BadArgument", OfficeZeroValue: "BadArgument", OfficeNotHeld: "BadArgument",
-  OfficeMergeSize: "BadArgument", OfficeNotMergeable: "BadArgument", OfficeMergeMismatch: "BadArgument", OfficeWrongQuote: "BadArgument", OfficeExists: "BadArgument", OfficeNoMerge: "BadArgument",
+  OfficeMergeSize: "BadArgument", OfficeNotMergeable: "BadArgument", OfficeMergeMismatch: "BadArgument", OfficeWrongQuote: "BadArgument", OfficeExists: "BadArgument", OfficeNoMerge: "BadArgument", AgencyDealRoster: "BadArgument", AgencyDealState: "Locked", AgencyDealRequired: "BadArgument",
   OfficeSlippage: "SlippageExceeded", OfficeOverflow: "Overflow",
   CreatesPaused: "CreatesPaused",
   PresetInvalid: "PresetUnavailable", PresetIdNotNext: "PresetUnavailable", PresetDeleted: "PresetUnavailable", PresetDisabled: "PresetUnavailable",
@@ -111,13 +111,15 @@ const EXACT                                           = {
   DealEscrowTarget: "Locked", DealEscrowNotArmed: "Locked", DealEscrowTooSoon: "Locked", DealEscrowNotExpired: "Locked",
   DealEscrowDone: "NothingToDo", DealEscrowExpired: "DeadlineExpired", DealEscrowNotParty: "NotAuthorized",
 
-  DealEscrowAgency: "BadArgument", DealEscrowProofNotRequired: "BadArgument", DealEscrowVersion: "BadArgument", RefVolumeBookFull: "BadArgument",
+  DealEscrowAgency: "BadArgument", AgencyGas: "TransferFailed", DealEscrowProofNotRequired: "BadArgument", DealEscrowVersion: "BadArgument", RefVolumeBookFull: "BadArgument",
   DealEscrowProofState: "Locked", DealEscrowNotProven: "Locked", DealEscrowWindowClosed: "DeadlineExpired", DealEscrowNoObjectionLeft: "NothingToDo",
   TraderRefMismatch: "Referral", TraderRefSet: "Referral", OgFull: "Referral", BadReferralSig: "Referral", BadSignature: "Referral", ReferralSigExpired: "Referral",
   BurnTooLarge: "BurnTooLarge", PageFull: "PageFull",
   NotAuthority: "NotAuthorized", NotUpgradeAuthority: "NotAuthorized", NotPriceUpdater: "NotAuthorized", RoleNotHeld: "NotAuthorized",
   NotTeamMember: "NotAuthorized", NotCreator: "NotAuthorized", NotTimelock: "NotAuthorized", NotReferralAuthority: "NotAuthorized",
   NotRouter: "NotAuthorized", NotProgram: "NotAuthorized", NotToken: "NotAuthorized",
+
+  BadPath: "BadArgument", ApproveFailed: "TransferFailed", TransferFailed: "TransferFailed", RefundFailed: "TransferFailed", NoRouterCode: "NotConfigured",
   TreasuryNotSet: "NotConfigured", TreasuryUnset: "NotConfigured", HolderDestNotSet: "NotConfigured", HolderDestUnset: "NotConfigured",
 };
 
@@ -211,6 +213,11 @@ export const LIBRARY_ERRORS_EVM                                           = Obje
   "Error(string)": "Unknown", "Panic(uint256)": "Unknown",
 });
 
+export const FLOOR_ROUTER_ERRORS                    = Object.freeze([
+  "NotRouter()", "SwapFailed(bytes)", "SwapDataNotEmpty()", "BadPath()", "QuoteShort()", "SlippageExceeded()", "Expired()", "BadValue()",
+  "Reentrancy()", "NoRouterCode()", "ApproveFailed()", "TransferFailed()", "RefundFailed()",
+]);
+
 let sigs                              ;
 function sigTable()                   {
   if (sigs) return sigs;
@@ -228,6 +235,7 @@ function sigTable()                   {
   for (const n of V2_ERRORS_EVM) add(`${n}()`);
   for (const s of V2_ERRORS_ARGS_EVM) add(s);
   for (const s of Object.keys(LIBRARY_ERRORS_EVM)) add(s, s === "Panic(uint256)" ? ["code"] : []);
+  for (const s of FLOOR_ROUTER_ERRORS) add(s, s === "SwapFailed(bytes)" ? ["reason"] : []);
   for (const r of EVM_ERRORS) if (r.signature) add(r.signature);
   return sigs;
 }

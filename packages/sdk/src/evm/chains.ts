@@ -99,7 +99,7 @@ function withBookedZaps(key: ChainKey, rows: readonly ZapRouterSpec[]): ZapRoute
 const ROUTER_PROXY_INITCODE = "0x67363d3d37363d34f03d5260086018f3";
 
 export function floorRouterAddressV2(p: { deployer: string; slot: string }): string {
-  let slot32 = new Uint8Array(32);
+  let slot32: Uint8Array = new Uint8Array(32);
   if (/^0x[0-9a-fA-F]{64}$/.test(p.slot)) slot32 = hexToBytes(p.slot);
   else {
     const name = new TextEncoder().encode(p.slot);
@@ -144,7 +144,7 @@ export interface FloorRouterInstance {
   deployer: string;
 }
 
-const routerBook = (key: ChainKey): FloorRouterInstance[] =>
+const routerBook = (key: ChainKey): readonly FloorRouterInstance[] =>
   Object.keys(FLOOR_ZAP_ADDRESSES[key]).flatMap((slot) => [
     { slot, address: strict(ROUTER_EARLIER[slot]!), forCaller: false, deployer: FLOOR_ROUTER_DEPLOYER_EARLIER },
     { slot, address: floorRouterAddressV2({ deployer: FLOOR_ROUTER_DEPLOYER_FOR, slot: FLOOR_ROUTER_SLOTS_FOR[slot]! }), forCaller: true, deployer: FLOOR_ROUTER_DEPLOYER_FOR },
@@ -152,7 +152,7 @@ const routerBook = (key: ChainKey): FloorRouterInstance[] =>
 
 export const FLOOR_ROUTER_ADDRESSES: Readonly<Record<ChainKey, readonly FloorRouterInstance[]>> = Object.fromEntries(
   (Object.keys(FLOOR_ZAP_ADDRESSES) as ChainKey[]).map((k) => [k, routerBook(k)]),
-) as Record<ChainKey, readonly FloorRouterInstance[]>;
+) as unknown as Record<ChainKey, readonly FloorRouterInstance[]>;
 
 const UNISWAP_UR = "uniswap-ur";
 

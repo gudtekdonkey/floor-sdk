@@ -50,7 +50,9 @@ export interface ReceiptFill {
   side: "buy" | "sell";
 
   launch: string;
+
   trader: string;
+
   recipient: string;
 
   amountIn: bigint;
@@ -232,6 +234,7 @@ export interface ReceiptBurned {
 
   supply: bigint;
   sOut: bigint;
+
   floorAfterX64: bigint;
 }
 

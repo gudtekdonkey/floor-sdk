@@ -37,6 +37,8 @@ export const V2_VIEWS = {
 
   launchState: { sig: evmSignature("launchState"), ret: ["(address,address,address,uint8,uint32,bytes32,bool,uint64,uint64,uint64,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint16)"] },
 
+  launchPricesE36: { sig: evmSignature("launchPricesE36"), ret: ["uint256", "uint256", "uint256"] },
+
   bidMoney: { sig: evmSignature("bidMoney"), ret: ["uint256"] },
 
   teamShareOf: { sig: evmSignature("teamShareOf"), ret: ["uint256", "uint256", "uint64"] },
@@ -185,6 +187,19 @@ export function decodeTeamShareOf(data                     )              {
   const [claimable, boughtOwed, lastDay] = one("teamShareOf", data);
   return { claimable: big(claimable), boughtOwed: big(boughtOwed), lastDay: big(lastDay) };
 }
+
+export const launchPricesE36Call = (launchId        )         => viewCall("launchPricesE36", [launchId]);
+export function decodeLaunchPricesE36(data                     )                  {
+  const [p0, price, floor] = one("launchPricesE36", data);
+  return { p0E36: big(p0), priceE36: big(price), floorE36: big(floor) };
+}
+
+export const sqrtPriceE36 = (sqrt        )         => (sqrt * sqrt * 10n ** 42n) >> 144n;
+
+export function launchPricesE36(b                                                                        )                  {
+  return { p0E36: sqrtPriceE36(b.ranges[0]?.sqrtA ?? 0n), priceE36: sqrtPriceE36(b.sqrtP), floorE36: sqrtPriceE36(b.sqrtF) };
+}
+
 export function decodeHolderPositionOf(data                     )              {
   const [t] = one("holderPositionOf", data)                ;
   return { matured: t[0]           , amount: big(t[1]), avgTs: big(t[2]), owed: big(t[3]), indexSnap: big(t[4]), skipped: t[5]            };

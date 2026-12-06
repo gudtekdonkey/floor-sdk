@@ -86,6 +86,9 @@ export const MERGE_NONE = 0;
 export const MERGE_KEPT = 1;
 export const MERGE_AWAY = 2;
 
+export const MERGE_KEPT_ALONE = 3;
+export const MERGE_KEPT_NEW = 4;
+
 export interface OfficeAccountMember { wallet: string; units: bigint; shareBps: number }
 export interface OfficeAccountPosition { baseMint: string; buyer: string; tokens: bigint; cost: bigint }
 
@@ -106,6 +109,10 @@ export interface OfficeAccount {
   bump: number;
 
   mergeRole: number;
+
+  mergeInto: boolean;
+
+  mergeLeft: number;
   mergeWith: string;
   mergeController: string;
   mergedFrom: string;
@@ -164,6 +171,8 @@ export function decodeOffice(data: Uint8Array): OfficeAccount {
     merged: b[168] !== 0,
     bump: b[169],
     mergeRole: b[170],
+    mergeInto: b[171] !== 0,
+    mergeLeft: u16(d, 172),
     mergeWith: id32(b, 176),
     mergeController: key(b, 208),
     mergedFrom: id32(b, 240),

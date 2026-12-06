@@ -562,6 +562,7 @@ export interface SolRefSlicesFields {
   traderParts: bigint[];
   creatorParts: bigint[];
   og: number;
+  refWallet: string | null;
 }
 export interface SolGenesisRaiseBoughtFields {
   launch: string;
@@ -747,6 +748,7 @@ export interface EvmRefSlicesFields {
   traderParts: bigint[];
   creatorParts: bigint[];
   og: bigint;
+  refWallet: string | null;
 }
 export interface EvmOgUserSetFields {
   referrer: string;
@@ -761,6 +763,98 @@ export interface EvmOgUserRevokedFields {
 }
 export interface EvmOptedInFields {
   a: string;
+}
+export interface EvmAgencyDealArmedFields {
+  launchId: bigint;
+  deal: string;
+  step: bigint;
+  value: bigint;
+  armedAt: bigint;
+}
+export interface EvmAgencyDealCancelFields {
+  launchId: bigint;
+  deal: string;
+  by: bigint;
+  agreed: bigint;
+}
+export interface EvmAgencyDealEndedFields {
+  launchId: bigint;
+  deal: string;
+  end: bigint;
+  back: bigint;
+}
+export interface EvmAgencyDealLeftFields {
+  launchId: bigint;
+  deal: string;
+  place: bigint;
+  kol: string;
+  kolBps: bigint[];
+}
+export interface EvmAgencyDealOpenedFields {
+  launchId: bigint;
+  deal: string;
+  launcher: string;
+  agency: string;
+  ref32: string;
+  asset: string;
+  isToken: boolean;
+  n: bigint;
+  targets: bigint[];
+  amounts: bigint[];
+  total: bigint;
+  expiry: bigint;
+}
+export interface EvmAgencyDealPaidFields {
+  launchId: bigint;
+  deal: string;
+  place: bigint;
+  payee: string;
+  amount: bigint;
+  owed: boolean;
+}
+export interface EvmAgencyDealProofFields {
+  launchId: bigint;
+  deal: string;
+  step: bigint;
+  state: bigint;
+  by: string;
+  proofHash: string;
+  ends: bigint;
+}
+export interface EvmAgencyDealReleasedFields {
+  launchId: bigint;
+  deal: string;
+  step: bigint;
+  kind: bigint;
+  amount: bigint;
+  fee: bigint;
+  tiers: string[];
+  refs: bigint[];
+  feeRest: bigint;
+  agencyTotal: bigint;
+  parts: bigint[];
+  dust: bigint;
+  value: bigint;
+}
+export interface EvmAgencyDealRosterFields {
+  launchId: bigint;
+  deal: string;
+  nKols: bigint;
+  kols: string[];
+  kolBps: bigint[];
+  requiredMask: bigint;
+  lockedAt: bigint;
+  volAtLock: bigint;
+}
+export interface EvmAgencyDealTermsFields {
+  launchId: bigint;
+  deal: string;
+  kinds: bigint[];
+  proofMask: bigint;
+  agencyBps: bigint;
+  feeBps: bigint;
+  requiredHash: string;
+  nRequired: bigint;
 }
 export interface EvmClaimSkippedFields {
   wallet: string;
@@ -1232,6 +1326,16 @@ export type EvmEventMap = {
   OgUserSet: EvmOgUserSetFields;
   OgUserRevoked: EvmOgUserRevokedFields;
   OptedIn: EvmOptedInFields;
+  AgencyDealArmed: EvmAgencyDealArmedFields;
+  AgencyDealCancel: EvmAgencyDealCancelFields;
+  AgencyDealEnded: EvmAgencyDealEndedFields;
+  AgencyDealLeft: EvmAgencyDealLeftFields;
+  AgencyDealOpened: EvmAgencyDealOpenedFields;
+  AgencyDealPaid: EvmAgencyDealPaidFields;
+  AgencyDealProof: EvmAgencyDealProofFields;
+  AgencyDealReleased: EvmAgencyDealReleasedFields;
+  AgencyDealRoster: EvmAgencyDealRosterFields;
+  AgencyDealTerms: EvmAgencyDealTermsFields;
   ClaimSkipped: EvmClaimSkippedFields;
   Claimed: EvmClaimedFields;
   ConfigWritten: EvmConfigWrittenFields;

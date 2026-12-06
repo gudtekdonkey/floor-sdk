@@ -3,7 +3,7 @@
 import { unknown } from "./decode.js";
 import * as B from "./bodies.js";
 import * as P from "./partners.js";
-import { CANDLES_MANY_IDS_MAX, CANDLES_MANY_LIMIT_DEFAULT, CANDLES_MANY_ROWS_MAX, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, TIES_WALLETS_MAX, POSITION_TOTALS_PAGE_MAX, TRADED_WALLETS_MAX, IDS_MAX, LAUNCH_LISTS_QUOTES_MAX, LAUNCH_LISTS_ROWS_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, HELD_AT_MAX, HELD_WALLETS_MAX } from "./paths.js";
+import { CANDLES_MANY_IDS_MAX, CANDLES_MANY_LIMIT_DEFAULT, CANDLES_MANY_ROWS_MAX, COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX, FIRSTS_MAX, POSITIONS_WALLETS_MAX, TIES_WALLETS_MAX, POSITION_TOTALS_PAGE_MAX, TRADED_WALLETS_MAX, IDS_MAX, LAUNCH_LISTS_QUOTES_MAX, LAUNCH_LISTS_ROWS_MAX, INBOX_PAGE_DEFAULT, INBOX_PAGE_MAX, LAUNCHES_PAGE_DEFAULT, LAUNCHES_PAGE_MAX, LAUNCH_CURSOR_MAX, LAUNCH_SORTS, PEOPLE_PERSON_MAX, PRESET_FILTER_MAX, REFERRAL_LAUNCHES_PAGE_MAX, STREAM_STATE_MAX, WALLET_CURSOR_MAX, WALLET_PAGE_DEFAULT, WALLET_PAGE_MAX, HELD_AT_MAX, HELD_WALLETS_MAX } from "./paths.js";
 import { SEARCH_PAGE_DEFAULT, SEARCH_PAGE_MAX, SEARCH_Q_MAX } from "./search.js";
 import { PARTNER_QUOTE_UNIT } from "../scaledUi.js";
 
@@ -82,7 +82,7 @@ const LAUNCH_ERR = [...GATED, "unknown_launch"]         ;
 const WALLET_ERR = [...GATED, "bad_query"]         ;
 
 function site   (s                            )                   {
-  const params = [...s.pattern.matchAll(/<(launch|wallet|token|handle)>/g)].map((m) => m[1]             );
+  const params = [...s.pattern.matchAll(/<(launch|wallet|token|handle|deal)>/g)].map((m) => m[1]             );
   const { v2, ...rest } = s;
   const aliases = s.aliases ?? (v2 ? [s.pattern.replace(/^\/floor-amm\//, "/floor-amm/v2/")] : []);
   return { mount: "chain", query: {}, page: NONE, errors: GATED, gated: true, units: "site", quoteUnit: "raw", audience: "site", ...rest, params, aliases };
@@ -212,6 +212,11 @@ export const INDEXER_CONTRACT = {
 
   burns: site({ pattern: "/floor-amm/launches/<launch>/burns", v2: true, query: { limit: LIMIT(100, 500), before: BEFORE, wallet: { kind: "string", doc: "only this wallet's burns (EVM case-blind; not a wallet on the chain: 400)" } }, page: cursor(100, 500), errors: [...LAUNCH_ERR, "bad_query"], body: B.BURNS }),
   deals: site({ pattern: "/floor-amm/launches/<launch>/deals", v2: true, errors: LAUNCH_ERR, body: B.DEALS }),
+
+  agencyDeals: site({ pattern: "/floor-amm/launches/<launch>/agency-deals", v2: true, errors: LAUNCH_ERR, body: B.AGENCY_DEALS }),
+  agencyDeal: site({ pattern: "/floor-amm/agency-deals/<deal>", v2: true, errors: [...GATED, "not_found"], body: B.AGENCY_DEAL_BODY }),
+  agencyInbox: site({ pattern: "/floor-amm/agencies/<wallet>/deals", v2: true, errors: WALLET_ERR, body: B.AGENCY_WALLET_DEALS }),
+  kolAgencyDeals: site({ pattern: "/floor-amm/kols/<wallet>/agency-deals", v2: true, errors: WALLET_ERR, body: B.AGENCY_WALLET_DEALS }),
   launchLocks: site({ pattern: "/floor-amm/launches/<launch>/locks", v2: true, errors: LAUNCH_ERR, body: B.LAUNCH_LOCKS }),
   marks: site({
     pattern: "/floor-amm/launches/<launch>/marks",
@@ -402,7 +407,8 @@ export const INDEXER_CONTRACT = {
   walletStats: site({ pattern: "/floor-amm/wallets/<wallet>/stats", v2: true, errors: WALLET_ERR, body: B.WALLET_STATS }),
 
   cobuys: site({ pattern: "/floor-amm/wallets/<wallet>/cobuys", query: { limit: LIMIT(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX) }, page: limit(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX), errors: WALLET_ERR, body: B.COBUYS }),
-  firstsMany: site({ pattern: "/floor-amm/wallets/firsts", query: { wallets: { kind: "list", doc: "the wallets", required: true, min: 1, max: FIRSTS_MAX } }, errors: WALLET_ERR, body: B.FIRSTS_MANY }),
+  firstsMany: site({ pattern: "/floor-amm/wallets/firsts", query: { wallets: { kind: "list", doc: "the wallets", required: true, min: 1, max: FIRSTS_MAX }, fields: { kind: "enum", doc: "floorTrade: the first FLOOR trade from the fold only, no node read; firstActivityAt is null (not read)", values: ["floorTrade"] } }, errors: WALLET_ERR, body: B.FIRSTS_MANY }),
+  positionsMany: site({ pattern: "/floor-amm/wallets/positions", v2: true, query: { wallets: { kind: "list", doc: "the wallets (FA-3: each one's unpaged positions)", required: true, min: 1, max: POSITIONS_WALLETS_MAX } }, errors: WALLET_ERR, body: B.POSITIONS_MANY }),
   claimView: site({ pattern: "/floor-amm/claims/<wallet>", query: WALLET_PAGE_KEYS("a page's next: the last row key (l:<launch>, r:<account>, p:<traderRef>, o:<quote>), string order"), page: WALLET_PAGE, errors: [...WALLET_ERR, "bad_query", "no_reader"], body: B.CLAIM_VIEW }),
 
   people: site({
@@ -446,7 +452,7 @@ export const INDEXER_CONTRACT = {
     body: P.TOKEN_HOLDERS,
   }),
   dexAsset: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/asset", aliases: ["/asset"], query: { id: { kind: "string", doc: "a launch's token, or a quote", required: true } }, errors: [...GATED, "bad_query", "not_found", "not_indexed"], body: P.DEX_ASSET }),
-  dexSummary: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/summary", aliases: ["/summary"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "bad_query", "not_found"], body: P.DEX_SUMMARY }),
+  dexSummary: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/summary", aliases: ["/summary"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "bad_query", "not_found", "not_indexed"], body: P.DEX_SUMMARY }),
   dexPair: partner({ quoteUnit: PARTNER_QUOTE_UNIT.dexscreener, pattern: "/v2/dex/pair", aliases: ["/pair"], query: { id: { kind: "string", doc: "the pair id", required: true } }, errors: [...GATED, "unknown_launch"], body: P.DEX_PAIR }),
   cgPairs: partner({ quoteUnit: "none", pattern: "/v2/coingecko/pairs", aliases: ["/coingecko/pairs"], errors: GATED, body: P.CG_PAIRS }),
   cgTickers: partner({ quoteUnit: PARTNER_QUOTE_UNIT.coingecko, pattern: "/v2/coingecko/tickers", aliases: ["/coingecko/tickers"], errors: GATED, body: P.CG_TICKERS }),
@@ -487,7 +493,7 @@ export function matchRoute(path        )                                        
     const c                = INDEXER_CONTRACT[name];
     for (const pat of [c.pattern, ...c.aliases]) {
       const keys              = [];
-      const re = new RegExp(`^${pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/<(launch|wallet|token|handle)>/g, (_, k           ) => (keys.push(k), "([^/]+)"))}$`);
+      const re = new RegExp(`^${pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/<(launch|wallet|token|handle|deal)>/g, (_, k           ) => (keys.push(k), "([^/]+)"))}$`);
       const m = re.exec(p);
       if (m === null) continue;
       const params                                     = {};

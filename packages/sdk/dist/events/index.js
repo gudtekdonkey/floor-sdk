@@ -30,7 +30,7 @@ export function decodeEvmLog(log     , from                    )                
   const d = decodeFloorLog(log);
   if (!d) return null;
 
-  const name = d.name in V2_EVENTS ? `${d.name}V1` : d.name;
+  const name = d.name in V2_EVENTS && !d.legacy ? `${d.name}V1` : d.name;
   return { chain: "evm", name, fields: d.args, ...(address ? { address } : {}) }                       ;
 }
 

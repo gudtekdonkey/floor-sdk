@@ -123,6 +123,7 @@ export const LAUNCH_V2: Layout = [
   ["team_share_buy_day", "u64"],
   ["window_raised", "u64"],
   ["raise", "u64"],
+
   ["volume_buy", "u64"],
   ["volume_sell", "u64"],
   ["trades", "u64"],
