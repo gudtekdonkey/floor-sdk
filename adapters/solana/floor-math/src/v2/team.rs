@@ -140,8 +140,56 @@ pub fn split_team_buy(tokens: u128, w: &[u32; MAX_MEMBERS], created_at: u64, now
     split_release(tokens, w)
 }
 
+pub const DEAL_FEE_CAP_DEFAULT_BPS: u16 = 1_000;
+pub const DEAL_FEE_CAP_MAX_BPS: u16 = 5_000;
+
+pub fn deal_fee(owed: u128, bps: u16) -> Result<(u128, u128), MathError> {
+    if bps > DEAL_FEE_CAP_MAX_BPS {
+        return Err(MathError::VaultShareOutOfRange);
+    }
+    let fee = part(owed, bps)?;
+    Ok((fee, owed - fee))
+}
+
+pub fn deal_fee_debit(spent: u128, bps: u16) -> Result<u128, MathError> {
+    if bps > DEAL_FEE_CAP_MAX_BPS {
+        return Err(MathError::VaultShareOutOfRange);
+    }
+    if bps == 0 {
+        return Ok(spent);
+    }
+    let net = |x: u128| -> Result<u128, MathError> { Ok(x - part(x, bps)?) };
+    let den = (BPS - bps as u64) as u128;
+    let target = spent.checked_add(1).ok_or(MathError::Overflow)?;
+    let mut x = U256::mul_u128(target, BPS as u128).div_rem_u128(den).0.to_u128().ok_or(MathError::Overflow)?;
+    while x > 0 && net(x - 1)? >= target {
+        x -= 1;
+    }
+    while net(x)? < target {
+        x = x.checked_add(1).ok_or(MathError::Overflow)?;
+    }
+    Ok(x - 1)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn deal_fee_floors_and_the_debit_inverts_it() {
+        assert_eq!(deal_fee(10_000, 1_000).unwrap(), (1_000, 9_000));
+        assert_eq!(deal_fee(19, 1_000).unwrap(), (1, 18), "floored, never toward the platform");
+        assert_eq!(deal_fee(9, 1_000).unwrap(), (0, 9));
+        assert_eq!(deal_fee(5, 0).unwrap(), (0, 5));
+        assert_eq!(deal_fee(1, DEAL_FEE_CAP_MAX_BPS + 1), Err(MathError::VaultShareOutOfRange));
+        for bps in [0u16, 1, 7, 333, 1_000, 2_500, 5_000] {
+            for spent in 0u128..2_000 {
+                let x = deal_fee_debit(spent, bps).unwrap();
+                assert_eq!(deal_fee(x, bps).unwrap().1, spent, "bps {bps} spent {spent}");
+                assert!(deal_fee(x + 1, bps).unwrap().1 > spent, "the largest x (bps {bps} spent {spent})");
+            }
+        }
+        assert_eq!(deal_fee_debit(9_000, 1_000).unwrap(), 10_000);
+    }
     use super::*;
 
     #[test]

@@ -439,7 +439,7 @@ pub fn from_design(r: &Row) -> Result<RowV2, V2Error> {
         let (kind, theta_default, psi) = match s.kind {
             Kind::Bonding => (KIND_BONDING, 0, 10_000),
             Kind::Climb => (KIND_CLIMB, 10_000, 10_000),
-            Kind::Sale => (KIND_SALE_BAND, r.theta_bps, 10_000),
+            Kind::Sale => (KIND_SALE_BAND, r.stacks.get(s.stack as usize).and_then(|x| x.theta_bps).unwrap_or(r.theta_bps), 10_000),
             Kind::Unused => (KIND_UNUSED, 0, 10_000),
             Kind::Tail => (KIND_TAIL, 10_000, r.psi_t_bps),
         };
@@ -511,22 +511,21 @@ mod tests {
     use super::*;
     use crate::v2::rows;
 
-    fn spec_rows() -> Vec<Row> {
-        vec![rows::wagmi(), rows::moonshot(), rows::floor_genesis(), rows::wagmi_genesis(10_000), rows::wagmi_genesis(1_000_000), rows::wagmi_genesis(100_000_000), rows::hodl(), rows::wagmi70()]
-    }
+    use crate::v2::feasibility::test_rows;
 
     #[test]
     fn the_spec_rows_encode_round_trip_and_pass_spec_ok() {
-        for d in spec_rows() {
+        test_rows::each("spec rows", test_rows::shipped(), |s| {
+            let d = &s.row;
             let r = from_design(&d).unwrap();
             let b = row_to_bytes(&r);
             assert_eq!(b.len(), ROW_LEN);
             assert_eq!(row_from_bytes(&b).unwrap(), r, "{}", d.name);
             assert_eq!(row_to_bytes(&row_from_bytes(&b).unwrap()), b);
             assert_eq!((b[off::PAD_CK], b[off::PAD_CK + 1], get(&b, off::CK_TARGET_BPS, 2) as u16), (0, 0, d.ck_bps), "{}: the C + K target bytes", d.name);
-            let ok = if matches!(d.id, 4 | 5) { spec_ok_genesis(&r) } else { spec_ok(&r) };
+            let ok = if s.genesis { spec_ok_genesis(&r) } else { spec_ok(&r) };
             assert_eq!(ok, Ok(()), "{}", d.name);
-        }
+        });
     }
 
     #[test]

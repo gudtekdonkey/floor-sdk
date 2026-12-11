@@ -66,6 +66,7 @@ pub struct Book {
     pub kpot: bool,
     pub k_at_f: u128,
     pub k_floor_tokens: u64,
+    pub k_kept: u32,
     pub fee_ppm: [u32; FEE_LEGS],
     pub fee_start_ppm: [u32; FEE_LEGS],
     pub sqrt_fee_a: Sqrt,
@@ -137,6 +138,7 @@ pub struct Undo {
     kpot: bool,
     k_at_f: u128,
     k_floor_tokens: u64,
+    k_kept: u32,
     graduated: bool,
     touched: u64,
     n: u8,
@@ -164,6 +166,7 @@ impl Undo {
         kpot: false,
         k_at_f: 0,
         k_floor_tokens: 0,
+        k_kept: 0,
         graduated: false,
         touched: 0,
         n: 0,
@@ -190,6 +193,7 @@ impl Undo {
         self.kpot = b.kpot;
         self.k_at_f = b.k_at_f;
         self.k_floor_tokens = b.k_floor_tokens;
+        self.k_kept = b.k_kept;
         self.graduated = b.graduated;
         self.touched = 0;
         self.n = 0;
@@ -249,6 +253,7 @@ impl Undo {
         b.kpot = self.kpot;
         b.k_at_f = self.k_at_f;
         b.k_floor_tokens = self.k_floor_tokens;
+        b.k_kept = self.k_kept;
         b.graduated = self.graduated;
         for s in &self.snaps[..self.n as usize] {
             let r = &mut b.ranges[s.i as usize];
@@ -386,6 +391,7 @@ impl Book {
             kpot: true,
             k_at_f: 0,
             k_floor_tokens: 0,
+            k_kept: 0,
             fee_ppm,
             fee_start_ppm: [0; FEE_LEGS],
             sqrt_fee_a: 0,
@@ -495,9 +501,13 @@ impl Book {
         (self.kpot && self.n_bands == self.n_c + 1).then_some(self.n_c as usize)
     }
 
+    pub fn is_k(&self, j: usize) -> bool {
+        j >= self.n_c as usize || (j < 32 && self.k_kept >> j & 1 == 1)
+    }
+
     pub fn c_money(&self) -> u128 {
         let nc = self.n_c as usize;
-        self.band_money[..nc].iter().zip(&self.band_f[..nc]).map(|(m, f)| m - f).sum::<u128>() + (self.ck_at_f - self.k_at_f)
+        (0..nc).filter(|&i| !self.is_k(i)).map(|i| self.band_money[i] - self.band_f[i]).sum::<u128>() + (self.ck_at_f - self.k_at_f)
     }
 
     pub fn k_money(&self) -> u128 {
@@ -505,7 +515,7 @@ impl Book {
     }
 
     pub fn c_held(&self) -> u64 {
-        self.band_tokens[..self.n_c as usize].iter().sum::<u64>() + (self.ck_floor_tokens - self.k_floor_tokens)
+        (0..self.n_c as usize).filter(|&i| !self.is_k(i)).map(|i| self.band_tokens[i]).sum::<u64>() + (self.ck_floor_tokens - self.k_floor_tokens)
     }
 
     pub fn k_held(&self) -> u64 {
@@ -513,7 +523,7 @@ impl Book {
     }
 
     pub fn k_holds(&self) -> bool {
-        self.k_seg().is_some_and(|k| self.band_tokens[k] > 0 || self.band_f_claim[k] > 0)
+        (0..self.n_bands as usize).any(|i| self.is_k(i) && (self.band_tokens[i] > 0 || self.band_f_claim[i] > 0))
     }
 
     pub fn bid_money(&self) -> u128 {
@@ -595,6 +605,12 @@ impl Book {
             return Err(MathError::Overflow);
         }
         if self.kpot && self.n_bands > self.n_c + 1 {
+            return Err(MathError::SqrtRange);
+        }
+        if (!self.kpot && self.k_kept != 0) || (self.n_c < 32 && self.k_kept >> self.n_c != 0) {
+            return Err(MathError::SqrtRange);
+        }
+        if (0..self.n_c as usize).any(|i| self.k_kept >> i & 1 == 1 && (self.band_money[i] != 0 || self.band_f[i] != 0)) {
             return Err(MathError::SqrtRange);
         }
         Ok(())
@@ -942,10 +958,10 @@ impl Book {
                 self.band_f_claim[j] = add(self.band_f_claim[j], d_f)?;
                 self.band_money[j] -= q;
                 self.band_tokens[j] += dx;
-                if j < self.n_c as usize {
-                    w.from_c += q;
-                } else {
+                if self.is_k(j) {
                     w.from_k += q;
+                } else {
+                    w.from_c += q;
                 }
                 self.sqrt_p = p2;
                 rem -= dx;
@@ -956,7 +972,7 @@ impl Book {
                     self.floor = add(self.floor, self.band_money[j])?;
                     let rest = self.band_money[j] - self.band_f[j];
                     self.ck_at_f = add(self.ck_at_f, rest)?;
-                    if self.k_seg() == Some(j) {
+                    if self.kpot && self.is_k(j) {
                         self.k_at_f = add(self.k_at_f, rest)?;
                     }
                     self.band_money[j] = 0;

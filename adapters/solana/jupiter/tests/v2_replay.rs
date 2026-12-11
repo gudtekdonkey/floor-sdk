@@ -7,18 +7,34 @@ use floor_math::v2::fees::fee_total;
 use floor_math::v2::trade;
 use jupiter_amm_interface::Amm;
 
+fn wide_money(s: &serde_json::Value) -> bool {
+    let m = u64::MAX as u128;
+    let w = |v: &serde_json::Value| n::<u128>(v) > m;
+    let all = |k: &str| s[k].as_array().unwrap().iter().any(|v| w(v));
+    w(&s["floor"]) || w(&s["ck_at_f"]) || all("band_money") || all("band_f") || all("band_f_claim")
+        || s["ranges"].as_array().unwrap().iter().any(|r| w(&r["place"]))
+}
+
 #[test]
 fn every_v2_book_trade_replays_through_the_account_bytes_and_the_amm() {
     let g = load("book");
     let (mut buys, mut sells, mut errs, mut wide) = (0, 0, 0, 0);
+    let mut by_row: Vec<(String, usize)> = Vec::new();
     for c in g["cases"].as_array().unwrap() {
         let f = c["fn"].as_str().unwrap();
         if f != "buy" && f != "sell" {
             continue;
         }
         let id = c["id"].as_str().unwrap();
+        let case_row = c["args"]["row"].as_str().unwrap_or_else(|| panic!("{id}: a case with no args.row"));
+        if !by_row.iter().any(|(r, _)| r == case_row) {
+            by_row.push((case_row.to_string(), 0));
+        }
         let b_in = book(&c["state_in"]);
+        assert_eq!(wide_money(&c["state_in"]), !fits_u64(&b_in), "{id}: the JSON money scan equals fits_u64");
+        let qd: u8 = n(&c["args"]["quote_decimals"]);
         if !fits_u64(&b_in) {
+            assert_ne!(qd, 6, "{id}: a 6-decimal-quote case is wide");
             assert_refused_as_wide(id, &b_in);
             wide += 1;
             continue;
@@ -50,6 +66,7 @@ fn every_v2_book_trade_replays_through_the_account_bytes_and_the_amm() {
             continue;
         }
         let q = q.unwrap_or_else(|e| panic!("{id}: {e}"));
+        by_row.iter_mut().find(|(r, _)| r == case_row).unwrap().1 += 1;
         let mut w = decoded.book();
         if is_buy {
             buys += 1;
@@ -121,5 +138,12 @@ fn every_v2_book_trade_replays_through_the_account_bytes_and_the_amm() {
         assert_eq!(rest, l, "{id}: a trade writes only the book's fields");
     }
     println!("book.json: {wide} states wider than u64 filtered (not Solana states; set_book refuses each)");
-    assert_eq!((buys, sells, errs, wide), (23, 26, 3, 6), "book.json's trade cases changed: re-read them");
+    let total: usize = ["buy", "sell"].iter().map(|k| n::<usize>(&g["counts"][*k])).sum();
+    assert_eq!(buys + sells + errs + wide, total, "book.json's trade cases changed: re-read them");
+    assert!(buys >= 1 && sells >= 1, "coverage lost: {buys} buys, {sells} sells replayed");
+    let trailer: Vec<&str> = g["rows"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+    let seen: Vec<&str> = by_row.iter().map(|(r, _)| r.as_str()).collect();
+    assert_eq!(seen, trailer, "book.json: the cases' launches are the trailer's rows");
+    let none: Vec<&str> = by_row.iter().filter(|(_, k)| *k == 0).map(|(r, _)| r.as_str()).collect();
+    assert!(none.is_empty(), "launches with no replayed trade: {none:?} (add a case in gen.rs)");
 }

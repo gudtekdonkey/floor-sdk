@@ -21,12 +21,12 @@ pub struct SplitRow {
     pub c_share_bps: u16,
     pub ms_class: u8,
     pub platform_ms_bps: u16,
-    pub floor_ms_bps: u16,
+    pub floor_ms_bps: u16, #[doc = "STUDY (2026-12-11, `v2::recycle`, host only, never on chain): where F's own tokens go after a graduated trade; 0 keeps them at `f`."] #[cfg(not(target_os = "solana"))] pub recycle: u8,
 }
 
 impl SplitRow {
     pub fn new(phi_bps: u16, ck_bps: u16, ms_class: u8) -> SplitRow {
-        SplitRow { phi_bps, ck_bps, wc_bps: 300, c_share_bps: 5_000, ms_class, platform_ms_bps: 1_000, floor_ms_bps: 1_000 }
+        SplitRow { phi_bps, ck_bps, wc_bps: 300, c_share_bps: 5_000, ms_class, platform_ms_bps: 1_000, floor_ms_bps: 1_000, #[cfg(not(target_os = "solana"))] recycle: 0 }
     }
 }
 
@@ -739,6 +739,7 @@ mod tests {
                 ms_class: k.get("ms_class").u() as u8,
                 platform_ms_bps: k.get("platform_ms_bps").u() as u16,
                 floor_ms_bps: k.get("floor_ms_bps").u() as u16,
+                recycle: 0,
             };
             let rs: Vec<Range> = c
                 .get("ranges")

@@ -107,7 +107,6 @@ fn build_with(row: &Row, target_first: bool) -> Result<Ask, V2Error> {
     row.validate()?;
     let tf = if target_first { row.ck_bps } else { 0 };
     let phi = row.phi_bps as f64 / 1e4;
-    let theta = row.theta_bps as f64 / 1e4;
     let es = 1.0 / phi - 1.0;
     let eps = es / row.depth();
     let cap = row.launch_cap as f64;
@@ -144,6 +143,7 @@ fn build_with(row: &Row, target_first: bool) -> Result<Ask, V2Error> {
         let floor0 = st.f_money;
         climb(&mut st, &mut ask, lvl, i as u8, Kind::Climb);
         let spread = sr.spread_bps.unwrap_or(row.spread_bps) as f64 / 1e4;
+        let theta = sr.theta_bps.unwrap_or(row.theta_bps) as f64 / 1e4;
         let top = if i + 1 < n {
             let next = row.stacks[i + 1].level as f64;
             lvl * (next / lvl).powf(spread)
@@ -285,11 +285,12 @@ mod tests {
 
     #[test]
     fn every_piece_is_priced_as_the_cp_book() {
-        for d in [rows::wagmi(), rows::moonshot(), rows::floor_genesis(), rows::wagmi_genesis(1_000_000)] {
-            for g in build(&d).unwrap().segs.iter().filter(|g| matches!(g.kind, Kind::Climb | Kind::Sale) && g.b > g.a) {
+        crate::v2::feasibility::test_rows::each("cp book", crate::v2::feasibility::test_rows::shipped(), |s| {
+            let d = &s.row;
+            for g in build(d).unwrap().segs.iter().filter(|g| matches!(g.kind, Kind::Climb | Kind::Sale) && g.b > g.a) {
                 near(g.money, g.tokens * (g.a * g.b).sqrt(), 1e-12, d.name);
             }
-        }
+        });
     }
 
     #[test]

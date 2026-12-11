@@ -70,6 +70,7 @@ pub enum LayoutV2Error {
     Discriminator([u8; 8]),
     Version(u8),
     MoneyWide(&'static str),
+    KKeptWide(u32),
 }
 
 impl core::fmt::Display for LayoutV2Error {
@@ -78,7 +79,8 @@ impl core::fmt::Display for LayoutV2Error {
             LayoutV2Error::Length(n) => write!(f, "LaunchV2: {n} bytes, want {LAUNCH_V2_ACCOUNT_LEN}"),
             LayoutV2Error::Discriminator(d) => write!(f, "LaunchV2: discriminator {d:?} is not sha256(\"account:LaunchV2\")[..8]"),
             LayoutV2Error::Version(v) => write!(f, "LaunchV2: version {v}, want {VERSION_V2}"),
-            LayoutV2Error::MoneyWide(n) => write!(f, "LaunchV2: {n} does not fit u64"),
+            LayoutV2Error::MoneyWide(n) => write!(f, "LaunchV2: {n} does not fit u64 (A1.5)"),
+            LayoutV2Error::KKeptWide(k) => write!(f, "LaunchV2: k_kept {k:#x} does not fit 24 bits"),
         }
     }
 }
@@ -209,7 +211,7 @@ launch_v2! {
     5984 k_at_f: u64,
     5992 k_floor_tokens: u64,
     6000 kpot: u8,
-    6001 pad_og: [u8; 3],
+    6001 k_kept: [u8; 3],
     6004 creator_ref_og_until: [u32; 3],
 }
 
@@ -301,6 +303,7 @@ impl LaunchV2Account {
         b.ck_floor_tokens = self.ck_floor_tokens;
         b.k_at_f = self.k_at_f as u128;
         b.k_floor_tokens = self.k_floor_tokens;
+        b.k_kept = u32::from_le_bytes([self.k_kept[0], self.k_kept[1], self.k_kept[2], 0]);
         b.kpot = self.kpot != 0;
         b.fee_ppm = self.fee_ppm;
         b.fee_start_ppm = self.fee_start_ppm;
@@ -354,6 +357,10 @@ impl LaunchV2Account {
         self.ck_floor_tokens = b.ck_floor_tokens;
         self.k_at_f = k_at_f;
         self.k_floor_tokens = b.k_floor_tokens;
+        if b.k_kept >> 24 != 0 {
+            return Err(LayoutV2Error::KKeptWide(b.k_kept));
+        }
+        self.k_kept.copy_from_slice(&b.k_kept.to_le_bytes()[..3]);
         self.kpot = b.kpot as u8;
         self.fee_ppm = b.fee_ppm;
         self.fee_start_ppm = b.fee_start_ppm;

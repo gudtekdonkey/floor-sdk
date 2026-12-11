@@ -103,6 +103,7 @@ pub fn book(s: &Value) -> Book {
         ck_floor_tokens: opt(&s["ck_floor_tokens"]),
         k_at_f: opt(&s["k_at_f"]),
         k_floor_tokens: opt(&s["k_floor_tokens"]),
+        k_kept: opt(&s["k_kept"]),
         kpot: s["kpot"].as_bool().unwrap_or(false),
         fee_ppm: arr(&s["fee_ppm"]),
         fee_start_ppm: if s["fee_start_ppm"].is_null() { [0; floor_math::v2::fees::FEE_LEGS] } else { arr(&s["fee_start_ppm"]) },
@@ -144,7 +145,11 @@ pub fn launch_circ(b: &Book, circ: u64) -> LaunchV2Account {
 }
 
 pub fn launch(b: &Book) -> LaunchV2Account {
-    let r = floor_math::v2::preset::from_design(&floor_math::v2::rows::moonshot()).unwrap();
+    launch_row(b, &floor_math::v2::rows::moonshot())
+}
+
+pub fn launch_row(b: &Book, row: &floor_math::v2::rows::Row) -> LaunchV2Account {
+    let r = floor_math::v2::preset::from_design(row).unwrap();
     let mut l = LaunchV2Account {
         version: VERSION_V2,
         base_mint: BASE_MINT,

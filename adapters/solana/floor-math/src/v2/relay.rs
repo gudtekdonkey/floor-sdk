@@ -2,7 +2,7 @@
 use super::book::{Book, Range, KIND_BONDING};
 use super::split::SplitRow;
 use super::sqrt::{
-    flat_money_for_tokens, flat_tokens_for_money, liquidity_for_money, money_between, sqrt_after_tokens, tokens_between,
+    flat_money_for_tokens, flat_tokens_for_money, liquidity_for_money, liquidity_for_tokens, money_between, sqrt_after_tokens, tokens_between,
     Sqrt, FRAC,
 };
 use super::wide::{div_u256, mul_div, shl_div, Round};
@@ -114,7 +114,8 @@ pub fn mirror_into(
     absorb_last: bool,
     out: &mut [Seg],
 ) -> Result<(u8, u64, u128), MathError> {
-    mirror_memo(ranges, sqrt_f, top, premium, tok_cap, absorb_last, out, &mut (0, 0))
+    let (n, t, l, _) = mirror_memo(ranges, sqrt_f, top, premium, tok_cap, absorb_last, None, out, &mut (0, 0))?;
+    Ok((n, t, l))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -125,14 +126,17 @@ fn mirror_memo(
     premium: u128,
     tok_cap: u64,
     absorb_last: bool,
+    tail: Option<u128>,
     out: &mut [Seg],
     lm: &mut (usize, u128),
-) -> Result<(u8, u64, u128), MathError> {
+) -> Result<(u8, u64, u128, bool), MathError> {
     let (mut left, mut tok_left, mut top, mut n) = (premium, tok_cap as u128, top, 0usize);
     if left == 0 || tok_left == 0 || out.is_empty() || top <= sqrt_f {
-        return Ok((0, 0, left));
+        return Ok((0, 0, left, false));
     }
+    let mut tailed = false;
     let mut cut_done = false;
+    let mut skipped: Option<(Seg, u128)> = None;
     let below = ranges.partition_point(|r| r.sqrt_a < top);
     for (ri, r) in ranges[..below].iter().enumerate().rev() {
         if r.kind == KIND_BONDING || r.is_flat() || r.sqrt_a >= top {
@@ -153,6 +157,10 @@ fn mirror_memo(
         }
         let (money, tok, f_in) = slice(l, lo, hi, sqrt_f)?;
         if money - f_in <= left && tok <= tok_left {
+            if tail.is_some() && n + 1 == out.len() && money - f_in < left && tok < tok_left {
+                skipped = Some((Seg { lo, hi, money, f_in }, tok));
+                break;
+            }
             out[n] = Seg {
                 lo,
                 hi,
@@ -168,27 +176,27 @@ fn mirror_memo(
             }
             continue;
         }
-        let at = if tok > tok_left { sqrt_after_tokens(l, hi, tok_left).unwrap_or(lo) } else { lo };
-        let ap = cut_root(l, hi, sqrt_f, left).unwrap_or(lo);
-        let a0 = ap.max(at).max(lo).min(hi);
-        for a in (a0..hi).take(CUT_NUDGES as usize + 1) {
-            let (money, tok, f_in) = slice(l, a, hi, sqrt_f)?;
-            if money - f_in <= left && tok <= tok_left {
-                out[n] = Seg {
-                    lo: a,
-                    hi,
-                    money,
-                    f_in,
-                };
-                n += 1;
-                left -= money - f_in;
-                tok_left -= tok;
-                top = a;
-                break;
-            }
+        if let Some((sg, t)) = cut(l, lo, hi, sqrt_f, left, tok_left, tok)? {
+            out[n] = sg;
+            n += 1;
+            left -= sg.money - sg.f_in;
+            tok_left -= t;
+            top = sg.lo;
         }
         cut_done = true;
         break;
+    }
+    if let Some(kpool) = tail {
+        if !cut_done && left > 0 && tok_left > 0 && top > sqrt_f && n < out.len() {
+            let ct = c_tail(sqrt_f, top, left, kpool, tok_left)?;
+            tailed = ct.is_some();
+            if let Some((sg, t)) = ct.or(skipped) {
+                out[n] = sg;
+                n += 1;
+                left -= sg.money - sg.f_in;
+                tok_left -= t;
+            }
+        }
     }
     if absorb_last && !cut_done && left > 0 && tok_left > 0 && n + 1 == out.len() && top > sqrt_f {
         let s = absorb(sqrt_f, top, left)?;
@@ -203,7 +211,47 @@ fn mirror_memo(
             n += 1;
         }
     }
-    Ok((n as u8, (tok_cap as u128 - tok_left) as u64, left))
+    Ok((n as u8, (tok_cap as u128 - tok_left) as u64, left, tailed))
+}
+
+fn cut(l: u128, lo: Sqrt, hi: Sqrt, sqrt_f: Sqrt, left: u128, tok_left: u128, tok: u128) -> Result<Option<(Seg, u128)>, MathError> {
+    let at = if tok > tok_left { sqrt_after_tokens(l, hi, tok_left).unwrap_or(lo) } else { lo };
+    let ap = cut_root(l, hi, sqrt_f, left).unwrap_or(lo);
+    let a0 = ap.max(at).max(lo).min(hi);
+    for a in (a0..hi).take(CUT_NUDGES as usize + 1) {
+        let (money, tok, f_in) = slice(l, a, hi, sqrt_f)?;
+        if money - f_in <= left && tok <= tok_left {
+            return Ok(Some((Seg { lo: a, hi, money, f_in }, tok)));
+        }
+    }
+    Ok(None)
+}
+
+fn c_tail(sqrt_f: Sqrt, top: Sqrt, left: u128, kpool: u128, tok_left: u128) -> Result<Option<(Seg, u128)>, MathError> {
+    match c_tail_in(sqrt_f, top, left, kpool, tok_left) {
+        Err(MathError::Overflow) => Ok(None),
+        r => r,
+    }
+}
+
+fn c_tail_in(sqrt_f: Sqrt, top: Sqrt, left: u128, kpool: u128, tok_left: u128) -> Result<Option<(Seg, u128)>, MathError> {
+    if kpool == 0 {
+        let s = absorb(sqrt_f, top, left)?;
+        let t = seg_tokens(&s)?;
+        if s.money > 0 && t <= tok_left {
+            return Ok(Some((s, t)));
+        }
+    }
+    let m = absorb(sqrt_f, top, ovf(left.checked_add(kpool))?)?.money;
+    if m == 0 {
+        return Ok(None);
+    }
+    let ls = ovf(liquidity_for_money(sqrt_f, top, m))?;
+    if ls == 0 {
+        return Ok(None);
+    }
+    let tok = ovf(tokens_between(ls, sqrt_f, top, Round::Up))?;
+    cut(ls, sqrt_f, top, sqrt_f, left, tok_left, tok)
 }
 
 pub fn mirror(
@@ -225,6 +273,9 @@ pub struct Relay {
     pub laid_k: u128,
     pub at_f: u128,
     pub k_at_f: u128,
+    pub merges: u8,
+    pub tiers: u8,
+    pub tail: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -270,8 +321,6 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
     if nb0 > nc0 + 1 {
         return Err(MathError::SqrtRange);
     }
-    let kseg = (nb0 == nc0 + 1).then_some(nc0);
-    let k_live = kseg.is_some_and(|k| (b.band_tokens[k] > 0 || b.band_f_claim[k] > 0) && p < b.band_edge[k]);
     let mut floor = b.floor - b.ck_at_f;
     let mut cpool = ovf((b.ck_at_f - b.k_at_f).checked_add(add.c))?;
     let mut kpool = ovf(b.k_at_f.checked_add(add.k))?;
@@ -279,10 +328,10 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
     let mut segs = [Seg::default(); BIDS_MAX];
     let mut tok = [0u64; BIDS_MAX];
     let mut claim = [0u128; BIDS_MAX];
+    let mut kmask = 0u32;
     let mut n = 0usize;
-    let ndis = if k_live { nc0 } else { nb0 };
-    for i in 0..ndis {
-        let is_k = i >= nc0;
+    for i in 0..nb0 {
+        let is_k = b.is_k(i);
         let (lo, hi) = (b.band_edge[i + 1], b.band_edge[i]);
         let fi = b.band_f[i].min(b.band_money[i]);
         let prem = b.band_money[i] - fi;
@@ -293,7 +342,7 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
         }
         floor = ovf(floor.checked_add(fi))?;
         let klo = lo.max(p);
-        if !is_k && hi > klo && (b.band_tokens[i] > 0 || b.band_f_claim[i] > 0) {
+        if hi > klo && (b.band_tokens[i] > 0 || b.band_f_claim[i] > 0) {
             if n > 0 && edge[n] != hi {
                 segs[n] = Seg { lo: hi, hi: edge[n], money: 0, f_in: 0 };
                 edge[n + 1] = hi;
@@ -304,6 +353,7 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
             tok[n] = b.band_tokens[i];
             claim[n] = b.band_f_claim[i];
             edge[n + 1] = klo;
+            kmask |= (is_k as u32) << n;
             n += 1;
         } else if b.band_tokens[i] > 0 {
             let t = b.band_tokens[i];
@@ -322,91 +372,80 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
     cpool = ovf(cpool.checked_sub(take.c))?;
     kpool = ovf(kpool.checked_sub(take.k))?;
     let mut r = Relay::default();
+    let room = p > f && f > 0;
+    let pf = (room && n > 0 && edge[n] > p) as usize;
+    let target = BIDS_MAX - 3 - pf;
+    if room && n > target && worth_laying(f, p, ovf(cpool.checked_add(kpool))?, circ)? {
+        let mut pools = (cpool, kpool);
+        let (m, t) = make_room(&mut edge, &mut segs, &mut tok, &mut claim, &mut kmask, &mut n, target, &mut pools)?;
+        (r.merges, r.tiers) = (m as u8, t);
+        (cpool, kpool) = pools;
+    }
+    if room && pf == 1 && n < BIDS_MAX {
+        segs[n] = Seg { lo: p, hi: edge[n], money: 0, f_in: 0 };
+        edge[n + 1] = p;
+        n += 1;
+    }
     let n_top = n;
     let mut n_c = n;
     let mut k_out = false;
-    if let (true, Some(k)) = (k_live, kseg) {
-        let (klo, khi) = (b.band_edge[k + 1], b.band_edge[k]);
-        if n > 0 && edge[n] != khi {
-            segs[n] = Seg { lo: khi, hi: edge[n], money: 0, f_in: 0 };
-            edge[n + 1] = khi;
-            n += 1;
-            n_c = n;
+    if room && n + 1 < BIDS_MAX {
+        if U256::mul_u128(floor, 1 << 16) >= U256::sqr_u128(f) {
+            return Err(MathError::Overflow);
         }
-        edge[n] = khi;
-        segs[n] = Seg { lo: klo, hi: khi, money: b.band_money[k], f_in: b.band_f[k] };
-        tok[n] = b.band_tokens[k];
-        claim[n] = b.band_f_claim[k];
-        edge[n + 1] = klo;
-        n += 1;
-        k_out = true;
-    } else {
-        let room = p > f && f > 0;
-        if room && n > 0 && edge[n] > p {
-            segs[n] = Seg { lo: p, hi: edge[n], money: 0, f_in: 0 };
-            edge[n + 1] = p;
-            n += 1;
-        }
-        let n_fix = n;
-        if room && n + 1 < BIDS_MAX {
-            if U256::mul_u128(floor, 1 << 16) >= U256::sqr_u128(f) {
-                return Err(MathError::Overflow);
+        let mut backed = None;
+        let mut cap = circ;
+        let mut lm = (0usize, 0u128);
+        let (nc, kl) = loop {
+            let (nc, xc, lc, tailed) = mirror_memo(ranges_of(b), f, p, cpool, cap, false, Some(kpool), &mut segs[n..BIDS_MAX - 1], &mut lm)?;
+            r.tail = tailed;
+            let nc = nc as usize;
+            let ktop = if nc > 0 { segs[n + nc - 1].lo } else { p };
+            let ks = k_piece(f, ktop, kpool, cap - xc)?;
+            let fi: u128 = segs[n..n + nc].iter().map(|s| s.f_in).sum::<u128>() + ks.f_in;
+            if fi <= floor || cap == 0 {
+                break (nc, (ks, lc));
             }
-            let mut backed = None;
-            let mut cap = circ;
-            let mut lm = (0usize, 0u128);
-            let (nc, kl) = loop {
-                let (nc, xc, lc) = mirror_memo(ranges_of(b), f, p, cpool, cap, false, &mut segs[n..BIDS_MAX - 1], &mut lm)?;
-                let nc = nc as usize;
-                let ktop = if nc > 0 { segs[n + nc - 1].lo } else { p };
-                let ks = k_piece(f, ktop, kpool, cap - xc)?;
-                let fi: u128 = segs[n..n + nc].iter().map(|s| s.f_in).sum::<u128>() + ks.f_in;
-                if fi <= floor || cap == 0 {
-                    break (nc, (ks, lc));
-                }
-                segs[n..].fill(Seg::default());
-                let backed = match backed {
-                    Some(x) => x,
-                    None => *backed.insert(ovf(flat_tokens_for_money(f, floor, Round::Down))?),
-                };
-                cap = if (cap as u128) > backed {
-                    backed as u64
-                } else {
-                    let short = ovf(flat_tokens_for_money(f, fi - floor, Round::Up))?;
-                    (cap as u128).saturating_sub(short + (nc + 1) as u128 + 1) as u64
-                };
+            segs[n..].fill(Seg::default());
+            let backed = match backed {
+                Some(x) => x,
+                None => *backed.insert(ovf(flat_tokens_for_money(f, floor, Round::Down))?),
             };
-            let (ks, lc) = kl;
-            if n == 0 && (nc > 0 || ks.money > 0) {
-                edge[0] = p;
-            }
-            for j in 0..nc {
-                edge[n + j + 1] = segs[n + j].lo;
-                r.laid_c += segs[n + j].money - segs[n + j].f_in;
-            }
-            n += nc;
-            n_c = n;
-            cpool = lc;
-            if ks.money > 0 {
-                segs[n] = ks;
-                edge[n + 1] = ks.lo;
-                r.laid_k = ks.money - ks.f_in;
-                kpool -= r.laid_k;
-                n += 1;
-                k_out = true;
-            }
-        } else {
-            n_c = n;
+            cap = if (cap as u128) > backed {
+                backed as u64
+            } else {
+                let short = ovf(flat_tokens_for_money(f, fi - floor, Round::Up))?;
+                (cap as u128).saturating_sub(short + (nc + 1) as u128 + 1) as u64
+            };
+        };
+        let (ks, lc) = kl;
+        if n == 0 && (nc > 0 || ks.money > 0) {
+            edge[0] = p;
         }
-        let _ = n_fix;
+        for j in 0..nc {
+            edge[n + j + 1] = segs[n + j].lo;
+            r.laid_c += segs[n + j].money - segs[n + j].f_in;
+        }
+        n += nc;
+        n_c = n;
+        cpool = lc;
+        if ks.money > 0 {
+            segs[n] = ks;
+            edge[n + 1] = ks.lo;
+            r.laid_k = ks.money - ks.f_in;
+            kpool -= r.laid_k;
+            n += 1;
+            k_out = true;
+        }
     }
-    let f_in: u128 = segs[n_top..n].iter().map(|s| s.f_in).sum::<u128>() - if k_live { segs[n - 1].f_in } else { 0 };
+    let f_in: u128 = segs[n_top..n].iter().map(|s| s.f_in).sum::<u128>();
     let at_f = ovf(cpool.checked_add(kpool))?;
     b.floor = ovf(ovf(floor.checked_sub(f_in))?.checked_add(at_f))?;
     b.ck_at_f = at_f;
     b.k_at_f = kpool;
     b.n_bands = n as u8;
     b.n_c = if k_out { (n - 1) as u8 } else { n_c as u8 };
+    b.k_kept = kmask;
     b.band_edge = [0; BIDS_MAX + 1];
     if n > 0 {
         b.band_edge[..=n].copy_from_slice(&edge[..=n]);
@@ -425,26 +464,201 @@ pub fn relay_pots(b: &mut Book, row: &SplitRow, add: Pots, take: Pots, circ: u64
     Ok(r)
 }
 
+pub const ROOM_MIN_SHARE_LOG2: u32 = 20;
+
+pub fn worth_laying(f: Sqrt, p: Sqrt, m: u128, circ: u64) -> Result<bool, MathError> {
+    if circ == 0 || m == 0 || p <= f {
+        return Ok(false);
+    }
+    let Ok(s) = absorb(f, p, m) else { return Ok(false) };
+    if s.money == 0 {
+        return Ok(false);
+    }
+    let Some(l) = liquidity_for_money(f, p, s.money) else { return Ok(false) };
+    let Some(t_ub) = tokens_between(l, f, p, Round::Down) else { return Ok(true) };
+    Ok(t_ub >= (circ as u128 + (1 << ROOM_MIN_SHARE_LOG2) - 1) >> ROOM_MIN_SHARE_LOG2)
+}
+
+pub fn relay_book(b: &mut Book, row: &SplitRow, circ: u64) -> Result<Relay, MathError> {
+    if !b.kpot || !b.graduated {
+        return Ok(Relay::default());
+    }
+    relay_pots(b, row, Pots::default(), Pots::default(), circ)
+}
+
+#[derive(Clone, Copy)]
+struct Pair {
+    u: usize,
+    d: usize,
+    tier: u8,
+    b: Sqrt,
+    c: Sqrt,
+}
+
+impl Pair {
+    fn key_beats(&self, o: &Pair) -> bool {
+        let (w, wo) = (U256::mul_u128(self.b, o.c), U256::mul_u128(o.b, self.c));
+        if w != wo {
+            return w < wo;
+        }
+        self.d > o.d
+    }
+}
+
+fn vs_pair(a: Sqrt, b: Sqrt, c: Sqrt, dh: Sqrt, t_u: u64, t_d: u64) -> bool {
+    let t = (t_u as u128 + t_d as u128).saturating_sub(1) << 32;
+    let td = (t_d as u128) << 32;
+    let vs1 = match (mul_div(t, dh - c, dh, Round::Up), mul_div(td, b - c, b, Round::Down)) {
+        (Some(x), Some(y)) => x <= y,
+        _ => false,
+    };
+    let vs2 = match (mul_div((t_u.saturating_sub(1) as u128) << 32, a - c, c, Round::Up), mul_div(td, b - dh, b, Round::Down)) {
+        (Some(x), Some(y)) => x <= y,
+        _ => false,
+    };
+    vs1 && vs2
+}
+
+fn settle_value(t: u64, claim: u128, lo: Sqrt, hi: Sqrt) -> Result<u128, MathError> {
+    let l = ovf(liquidity_for_tokens(lo, hi, t as u128))?;
+    Ok(ovf(money_between(l, lo, hi, Round::Up))?.saturating_sub(claim))
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn make_room(
+    edge: &mut [Sqrt; BIDS_MAX + 1],
+    segs: &mut [Seg; BIDS_MAX],
+    tok: &mut [u64; BIDS_MAX],
+    claim: &mut [u128; BIDS_MAX],
+    kmask: &mut u32,
+    n: &mut usize,
+    target: usize,
+    pools: &mut (u128, u128),
+) -> Result<(u32, u8), MathError> {
+    let kept = |tok: &[u64; BIDS_MAX], claim: &[u128; BIDS_MAX], i: usize| tok[i] > 0 || claim[i] > 0;
+    let (mut merges, mut tiers) = (0, 0u8);
+    let mut i = 0;
+    while i < *n && *n > target {
+        if !kept(tok, claim, i) && segs[i].lo == segs[i].hi {
+            drop_entries(edge, segs, tok, claim, kmask, n, i, 1);
+        } else {
+            i += 1;
+        }
+    }
+    while *n > target {
+        let mut best: Option<Pair> = None;
+        let mut up: Option<usize> = None;
+        for j in 0..*n {
+            if !kept(tok, claim, j) {
+                continue;
+            }
+            if let Some(u) = up.filter(|u| j - u <= 2) {
+                let same = (*kmask >> u & 1) == (*kmask >> j & 1);
+                let mut c = Pair { u, d: j, tier: !same as u8, b: segs[u].hi, c: segs[j].lo };
+                let beats = |c: &Pair, b: &Pair| c.tier < b.tier || (c.tier == b.tier && c.key_beats(b));
+                if best.is_none_or(|b| beats(&c, &b)) {
+                    if !vs_pair(segs[u].lo, segs[u].hi, segs[j].lo, segs[j].hi, tok[u], tok[j]) {
+                        c.tier += 2;
+                    }
+                    if best.is_none_or(|b| beats(&c, &b)) {
+                        best = Some(c);
+                    }
+                }
+            }
+            up = Some(j);
+        }
+        let Some(m) = best else {
+            debug_assert!(false, "make_room: no pair with {} entries over the target {target}", *n);
+            break;
+        };
+        let (u, d) = (m.u, m.d);
+        tiers |= 1 << m.tier;
+        let (bu, bd) = (*kmask >> u & 1, *kmask >> d & 1);
+        let holder = if bu == bd || tok[u] > tok[d] {
+            bu
+        } else if tok[d] > tok[u] {
+            bd
+        } else {
+            0
+        };
+        if bu != bd {
+            let x = if holder == bu { d } else { u };
+            let v = settle_value(tok[x], claim[x], segs[x].lo, segs[x].hi)?;
+            let (payer, payee) = if holder == 1 { (&mut pools.1, &mut pools.0) } else { (&mut pools.0, &mut pools.1) };
+            let v = v.min(*payer);
+            *payer -= v;
+            *payee = ovf(payee.checked_add(v))?;
+        }
+        segs[u] = Seg { lo: segs[d].lo, hi: segs[u].hi, money: 0, f_in: 0 };
+        tok[u] = ovf(tok[u].checked_add(tok[d]))?;
+        claim[u] = ovf(claim[u].checked_add(claim[d]))?;
+        *kmask = (*kmask & !(1u32 << u)) | (holder << u);
+        drop_entries(edge, segs, tok, claim, kmask, n, u + 1, d - u);
+        merges += 1;
+    }
+    Ok((merges, tiers))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drop_entries(
+    edge: &mut [Sqrt; BIDS_MAX + 1],
+    segs: &mut [Seg; BIDS_MAX],
+    tok: &mut [u64; BIDS_MAX],
+    claim: &mut [u128; BIDS_MAX],
+    kmask: &mut u32,
+    n: &mut usize,
+    at: usize,
+    w: usize,
+) {
+    for k in at..*n - w {
+        segs[k] = segs[k + w];
+        tok[k] = tok[k + w];
+        claim[k] = claim[k + w];
+    }
+    for k in at..=*n - w {
+        edge[k] = edge[k + w];
+    }
+    for k in *n - w..*n {
+        segs[k] = Seg::default();
+        tok[k] = 0;
+        claim[k] = 0;
+        edge[k + 1] = 0;
+    }
+    *kmask = (*kmask & ((1u32 << at) - 1)) | ((*kmask >> (at + w)) << at);
+    *n -= w;
+}
+
+fn seg_tokens(s: &Seg) -> Result<u128, MathError> {
+    if s.money == 0 {
+        return Ok(0);
+    }
+    ovf(tokens_between(ovf(liquidity_for_money(s.lo, s.hi, s.money))?, s.lo, s.hi, Round::Up))
+}
+
 fn ranges_of(b: &Book) -> &[Range] {
     &b.ranges[..b.n_ranges as usize]
 }
 
-fn k_piece(sqrt_f: Sqrt, top: Sqrt, left: u128, cap: u64) -> Result<Seg, MathError> {
+pub fn k_piece(sqrt_f: Sqrt, top: Sqrt, left: u128, cap: u64) -> Result<Seg, MathError> {
+    match k_piece_in(sqrt_f, top, left, cap) {
+        Err(MathError::Overflow) => Ok(Seg::default()),
+        r => r,
+    }
+}
+
+fn k_piece_in(sqrt_f: Sqrt, top: Sqrt, left: u128, cap: u64) -> Result<Seg, MathError> {
     if left == 0 || cap == 0 || top <= sqrt_f {
         return Ok(Seg::default());
     }
-    let toks = |s: &Seg| -> Result<u128, MathError> {
-        if s.money == 0 {
-            return Ok(0);
-        }
-        ovf(tokens_between(ovf(liquidity_for_money(s.lo, s.hi, s.money))?, s.lo, s.hi, Round::Up))
-    };
+    let toks = seg_tokens;
     let s = absorb(sqrt_f, top, left)?;
     let t = toks(&s)?;
     if t <= cap as u128 {
         return Ok(s);
     }
     let mut l2 = ovf(mul_div(left, cap as u128, t, Round::Down))?;
+    let mut bad = left;
     for _ in 0..=CUT_NUDGES {
         if l2 == 0 {
             break;
@@ -453,9 +667,33 @@ fn k_piece(sqrt_f: Sqrt, top: Sqrt, left: u128, cap: u64) -> Result<Seg, MathErr
         if toks(&s)? <= cap as u128 {
             return Ok(s);
         }
+        bad = l2;
         l2 -= 1;
     }
-    Ok(Seg::default())
+    k_piece_search(sqrt_f, top, bad, cap)
+}
+
+fn k_piece_search(sqrt_f: Sqrt, top: Sqrt, bad: u128, cap: u64) -> Result<Seg, MathError> {
+    let d = top - sqrt_f;
+    let mut l = ovf(liquidity_for_tokens(sqrt_f, top, cap as u128))?;
+    let mut nudges = 0;
+    while l > 0 && ovf(tokens_between(l, sqrt_f, top, Round::Up))? > cap as u128 {
+        if nudges == CUT_NUDGES {
+            return Ok(Seg::default());
+        }
+        l -= 1;
+        nudges += 1;
+    }
+    if l == 0 {
+        return Ok(Seg::default());
+    }
+    let money = ovf(money_between(ovf(l.checked_add(1))?, sqrt_f, top, Round::Up))? - 1;
+    let m = (ovf(mul_div(ovf(money.checked_add(1))?, d, top, Round::Up))? - 1).min(bad - 1);
+    let s = absorb(sqrt_f, top, m)?;
+    if s.money == 0 || seg_tokens(&s)? > cap as u128 {
+        return Ok(Seg::default());
+    }
+    Ok(s)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -639,16 +877,17 @@ pub fn relay_bid(
         let mut cap = circ;
         let mut lm = (0usize, 0u128);
         let (nc, nkk, l2) = loop {
-            let (nc, xc, lc) = mirror_memo(ranges, f, p, cp, cap, false, &mut segs[n..BIDS_MAX - 1], &mut lm)?;
+            let (nc, xc, lc, _) = mirror_memo(ranges, f, p, cp, cap, false, None, &mut segs[n..BIDS_MAX - 1], &mut lm)?;
             let nc = nc as usize;
             let ktop = if nc > 0 { segs[n + nc - 1].lo } else { p };
-            let (nkk, _, l2) = mirror_memo(
+            let (nkk, _, l2, _) = mirror_memo(
                 ranges,
                 f,
                 ktop,
                 pool - cp + lc,
                 cap - xc,
                 true,
+                None,
                 &mut segs[n + nc..],
                 &mut lm,
             )?;
@@ -739,6 +978,97 @@ mod tests {
             };
         }
         r
+    }
+
+    fn k_piece_nudges_only(f: Sqrt, top: Sqrt, left: u128, cap: u64) -> Result<Seg, MathError> {
+        if left == 0 || cap == 0 || top <= f {
+            return Ok(Seg::default());
+        }
+        let s = absorb(f, top, left)?;
+        let t = seg_tokens(&s)?;
+        if t <= cap as u128 {
+            return Ok(s);
+        }
+        let mut l2 = ovf(mul_div(left, cap as u128, t, Round::Down))?;
+        for _ in 0..=CUT_NUDGES {
+            if l2 == 0 {
+                break;
+            }
+            let s = absorb(f, top, l2)?;
+            if seg_tokens(&s)? <= cap as u128 {
+                return Ok(s);
+            }
+            l2 -= 1;
+        }
+        Ok(Seg::default())
+    }
+
+    fn k_best(f: Sqrt, top: Sqrt, hi: u128, cap: u64) -> Option<u128> {
+        let fits = |m: u128| absorb(f, top, m).ok().and_then(|s| seg_tokens(&s).ok()).map(|t| t <= cap as u128);
+        let (mut lo, mut hi) = (0u128, hi);
+        while lo < hi {
+            let mid = hi - (hi - lo) / 2;
+            if fits(mid)? {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        Some(lo)
+    }
+
+    #[test]
+    fn k_piece_lays_the_largest_fitting_premium() {
+        let (f, top, left, cap) = (28017605732615304773632u128, 499018464999431664041984u128, 1236186u128, 1462u64);
+        assert_eq!(k_piece_nudges_only(f, top, left, cap).unwrap().money, 0, "the nudges gave up");
+        let s = k_piece(f, top, left, cap).unwrap();
+        assert_eq!(s, absorb(f, top, 865_133).unwrap());
+        assert!(seg_tokens(&s).unwrap() <= cap as u128);
+        let (f, top, left, cap) = (803539833067538087936u128, 25410160631649044267008u128, 1062660873835762292466215u128, 1u64);
+        assert_eq!(k_piece_nudges_only(f, top, left, cap).unwrap().money, 0);
+        let best = absorb(f, top, k_best(f, top, left, cap).unwrap()).unwrap();
+        let laid = k_piece(f, top, left, cap).unwrap();
+        if seg_tokens(&best).unwrap() == 0 {
+            assert_eq!(laid.money, 0, "its best bids for no token: no piece");
+        } else {
+            assert_eq!(laid, best);
+        }
+        let mut seed = 0x5107_1a7e_u64;
+        let (mut same, mut fixed, mut none) = (0u32, 0u32, 0u32);
+        for _ in 0..200_000 {
+            let r = rng(&mut seed);
+            let fe = (r % 54) as u32;
+            let f = (1u128 << (57 + fe / 2)) + (rng(&mut seed) as u128 % (1u128 << (56 + fe / 2)));
+            let w = 1 + rng(&mut seed) % 5_000;
+            let top = f + (f / 1_000) * w as u128 + rng(&mut seed) as u128 % 1_000;
+            let left = (rng(&mut seed) as u128 >> (rng(&mut seed) % 64)) * (1 + (rng(&mut seed) as u128 >> (rng(&mut seed) % 64)));
+            let cap = (rng(&mut seed) >> (14 + rng(&mut seed) % 50)).max(1);
+            let (Ok(old), Ok(new)) = (k_piece_nudges_only(f, top, left, cap), k_piece(f, top, left, cap)) else { continue };
+            if old.money > 0 {
+                assert_eq!(new, old, "f {f} top {top} left {left} cap {cap}");
+                same += 1;
+                continue;
+            }
+            match k_best(f, top, left, cap) {
+                Some(0) => {
+                    assert_eq!(new.money, 0);
+                    none += 1;
+                }
+                Some(m) => {
+                    let best = absorb(f, top, m).unwrap();
+                    if seg_tokens(&best).unwrap() == 0 {
+                        assert_eq!(new.money, 0, "f {f} top {top} left {left} cap {cap} best {m}");
+                        none += 1;
+                    } else {
+                        assert_eq!(new, best, "f {f} top {top} left {left} cap {cap} best {m}");
+                        fixed += 1;
+                    }
+                }
+                None => {}
+            }
+        }
+        println!("k_piece fuzz: same as the nudges {same}, fixed {fixed}, none {none}");
+        assert!(same > 1_000 && fixed > 1_000, "same {same} fixed {fixed} none {none}");
     }
 
     fn rng(seed: &mut u64) -> u64 {
@@ -1197,5 +1527,267 @@ mod tests {
             );
         }
         eprintln!("relay_unit_golden: {} cases bit for bit", cases.len());
+    }
+
+    type Parts = ([Sqrt; BIDS_MAX + 1], [Seg; BIDS_MAX], [u64; BIDS_MAX], [u128; BIDS_MAX], u32, usize);
+
+    fn parts(list: &[(Sqrt, Sqrt, u64, u128, bool)]) -> Parts {
+        let (mut edge, mut segs, mut tok, mut claim, mut km, mut n) = ([0; BIDS_MAX + 1], [Seg::default(); BIDS_MAX], [0u64; BIDS_MAX], [0u128; BIDS_MAX], 0u32, 0usize);
+        for &(lo, hi, t, c, k) in list {
+            if n > 0 && edge[n] != hi {
+                segs[n] = Seg { lo: hi, hi: edge[n], money: 0, f_in: 0 };
+                edge[n + 1] = hi;
+                n += 1;
+            }
+            edge[n] = hi;
+            segs[n] = Seg { lo, hi, money: 0, f_in: 0 };
+            (tok[n], claim[n]) = (t, c);
+            edge[n + 1] = lo;
+            km |= (k as u32) << n;
+            n += 1;
+        }
+        (edge, segs, tok, claim, km, n)
+    }
+
+    fn room(p: &mut Parts, target: usize, pools: &mut (u128, u128)) -> u32 {
+        let (edge, segs, tok, claim, km, n) = p;
+        make_room(edge, segs, tok, claim, km, n, target, pools).unwrap().0
+    }
+
+    fn ladder(l: u128, edges: &[Sqrt]) -> Vec<(Sqrt, Sqrt, u64)> {
+        edges.windows(2).map(|w| (w[1], w[0], tokens_between(l, w[1], w[0], Round::Up).unwrap() as u64)).collect()
+    }
+
+    #[test]
+    fn vs_touching_same_l_is_safe_and_thin_under_fat_is_not() {
+        let l = 1u128 << 50;
+        for k in 1..400u32 {
+            let e = [S0 * 4 + (k as u128) * 977, S0 * 3 + (k as u128) * 131, S0 * 2 + (k as u128) * 7];
+            let s = ladder(l, &e);
+            assert!(vs_pair(s[0].0, s[0].1, s[1].0, s[1].1, s[0].2, s[1].2), "touching same-L ladder step {k}");
+        }
+        assert!(!vs_pair(S0 * 3, S0 * 4, S0, S0 * 3, 1_000_000_000, 1_000));
+        assert!(vs_pair(S0 * 3, S0 * 4, S0 * 2, S0 * 3, 1_000, 1_000_000_000));
+    }
+
+    #[test]
+    fn vs_matches_exact_rationals() {
+        let mut seed = 7u64;
+        for _ in 0..20_000 {
+            let mut v: Vec<u128> = (0..4).map(|_| S0 + (rng(&mut seed) as u128 % (S0 * 8))).collect();
+            v.sort();
+            v.dedup();
+            if v.len() < 4 {
+                continue;
+            }
+            let (c, dh, a, b) = (v[0], v[1], v[2], v[3]);
+            let (tu, td) = (rng(&mut seed) % 1_000_000_000 + 1, rng(&mut seed) % 1_000_000_000 + 1);
+            let t = (tu + td - 1) as u128;
+            let vs1 = U256::mul_u128(t * (dh - c), b) <= U256::mul_u128(td as u128 * dh, b - c);
+            let vs2 = U256::mul_u128(td as u128 * (b - dh), c) >= U256::mul_u128((tu - 1) as u128 * b, a - c);
+            if vs_pair(a, b, c, dh, tu, td) {
+                assert!(vs1 && vs2, "unsafe pair called safe: {a} {b} {c} {dh} {tu} {td}");
+            }
+        }
+    }
+
+    #[test]
+    fn vs_merge_cheapens_no_buyer_at_any_quantity() {
+        fn cost(lo: f64, hi: f64, t: f64, q: f64) -> f64 {
+            let l = t / (1.0 / lo - 1.0 / hi);
+            let y = 1.0 / (1.0 / lo - q.min(t) / l);
+            l * (y - lo)
+        }
+        let mut seed = 11u64;
+        let (mut safe, mut checked) = (0, 0);
+        for _ in 0..20_000 {
+            let mut v: Vec<u128> = (0..4).map(|_| S0 + (rng(&mut seed) as u128 % (S0 * 8))).collect();
+            v.sort();
+            v.dedup();
+            if v.len() < 4 {
+                continue;
+            }
+            let (c, dh, a, b) = (v[0], v[1], v[2], v[3]);
+            let (tu, td) = (rng(&mut seed) % 1_000_000_000 + 2, rng(&mut seed) % 1_000_000_000 + 2);
+            if !vs_pair(a, b, c, dh, tu, td) {
+                continue;
+            }
+            safe += 1;
+            let f = |x: u128| x as f64 / S0 as f64;
+            let (c, dh, a, b) = (f(c), f(dh), f(a), f(b));
+            let (tu, td) = (tu as f64, td as f64);
+            for k in 1..=16 {
+                let q = (tu + td) * k as f64 / 16.0;
+                let qs = (q - 2.0).max(0.0);
+                let un = cost(c, dh, td, qs) + if qs > td { cost(a, b, tu, qs - td) } else { 0.0 };
+                let m = cost(c, b, tu + td, q);
+                assert!(m >= un * (1.0 - 1e-12), "merged {m} under unmerged {un} at q {q} ({a} {b} {c} {dh} {tu} {td})");
+                checked += 1;
+            }
+        }
+        assert!(safe > 100 && checked > 1000, "{safe} safe pairs");
+    }
+
+    #[test]
+    fn make_room_touching_ladder_merges_narrowest_then_nearest() {
+        let l = 1u128 << 50;
+        let e = [S0 * 64, S0 * 48, S0 * 40, S0 * 36, S0 * 34, S0 * 33, S0 * 32 + S0 / 2];
+        let s = ladder(l, &e);
+        let list: Vec<_> = s.iter().map(|&(lo, hi, t)| (lo, hi, t, 0u128, false)).collect();
+        let mut p = parts(&list);
+        let before = p.2.iter().sum::<u64>();
+        let mut pools = (0, 0);
+        assert_eq!(room(&mut p, 5, &mut pools), 1);
+        assert_eq!(p.5, 5);
+        assert_eq!((p.1[4].lo, p.1[4].hi), (e[6], e[4]), "the bottom pair merged");
+        assert_eq!(p.2.iter().sum::<u64>(), before, "tokens conserved");
+        assert_eq!(p.0[5], e[6], "edge[n] never moves");
+        let e = [S0 * 16, S0 * 8, S0 * 4, S0 * 2];
+        let list: Vec<_> = e.windows(2).map(|w| (w[1], w[0], 1_000_000u64, 0u128, false)).collect();
+        let mut p = parts(&list);
+        room(&mut p, 2, &mut (0, 0));
+        assert_eq!((p.1[1].lo, p.1[1].hi), (S0 * 2, S0 * 8));
+    }
+
+    #[test]
+    fn make_room_across_a_filler_frees_two_and_drops_zero_width() {
+        let mut p = parts(&[(S0 * 10, S0 * 11, 1_000, 0, false), (S0 * 8, S0 * 9, 1_000_000, 0, false)]);
+        assert_eq!(p.5, 3, "two parts and a filler");
+        room(&mut p, 1, &mut (0, 0));
+        assert_eq!(p.5, 1);
+        assert_eq!((p.1[0].lo, p.1[0].hi, p.2[0]), (S0 * 8, S0 * 11, 1_001_000));
+        assert_eq!((p.0[0], p.0[1], p.0[2]), (S0 * 11, S0 * 8, 0));
+        let mut p = parts(&[(S0 * 10, S0 * 11, 1_000, 0, false), (S0 * 8, S0 * 10, 1_000, 0, true)]);
+        p.1.copy_within(1..2, 2);
+        p.0[3] = p.0[2];
+        p.1[1] = Seg { lo: S0 * 10, hi: S0 * 10, money: 0, f_in: 0 };
+        p.0[2] = S0 * 10;
+        (p.2[2], p.2[1]) = (p.2[1], 0);
+        p.4 = 0b100;
+        p.5 = 3;
+        assert_eq!(room(&mut p, 2, &mut (0, 0)), 0, "no merge");
+        assert_eq!((p.5, p.4, p.2[1]), (2, 0b10, 1_000));
+    }
+
+    #[test]
+    fn make_room_tiers_a_b_c_d() {
+        let (thin, fat) = (1_000u64, 1_000_000_000u64);
+        let mut p = parts(&[(S0 * 30, S0 * 31, thin, 0, true), (S0 * 29, S0 * 30, fat, 0, false), (S0 * 10, S0 * 29, thin, 0, false), (S0 * 9, S0 * 10, fat, 0, false)]);
+        room(&mut p, 3, &mut (0, 0));
+        assert_eq!((p.1[2].lo, p.1[2].hi), (S0 * 9, S0 * 29), "tier A");
+        let mut p = parts(&[(S0 * 30, S0 * 31, thin, 0, true), (S0 * 29, S0 * 30, fat, 0, false), (S0 * 2, S0 * 29, thin, 0, false)]);
+        room(&mut p, 2, &mut (u128::MAX / 4, u128::MAX / 4));
+        assert_eq!((p.1[0].lo, p.1[0].hi), (S0 * 29, S0 * 31), "tier B");
+        let mut p = parts(&[(S0 * 30, S0 * 31, fat, 0, true), (S0 * 29, S0 * 30, thin, 0, false), (S0 * 20, S0 * 29, fat, 0, false), (S0 * 2, S0 * 20, thin, 0, false)]);
+        room(&mut p, 3, &mut (u128::MAX / 4, u128::MAX / 4));
+        assert!(p.1[0].lo == S0 * 30 && p.4 & 1 == 1, "the K part is untouched");
+    }
+
+    #[test]
+    fn make_room_cross_pot_settles_against_the_payer() {
+        let (lo, hi) = (S0 * 29, S0 * 30);
+        let mut p = parts(&[(S0 * 30, S0 * 31, 2_000_000, 0, true), (lo, hi, 1_000_000, 77, false)]);
+        let want = settle_value(1_000_000, 77, lo, hi).unwrap();
+        assert!(want > 0);
+        let mut pools = (5, want + 9);
+        room(&mut p, 1, &mut pools);
+        assert_eq!((pools, p.4), ((5 + want, 9), 1), "K paid C; the part is K's");
+        let mut p = parts(&[(S0 * 30, S0 * 31, 2_000_000, 0, true), (lo, hi, 1_000_000, 77, false)]);
+        let mut pools = (5, 3);
+        room(&mut p, 1, &mut pools);
+        assert_eq!(pools, (8, 0));
+        let mut p = parts(&[(S0 * 30, S0 * 31, 1_000_000, 0, true), (lo, hi, 1_000_000, 0, false)]);
+        room(&mut p, 1, &mut (u128::MAX / 4, u128::MAX / 4));
+        assert_eq!(p.4, 0);
+    }
+
+    #[test]
+    fn drop_entries_shifts_the_mask() {
+        for w in 1..=2usize {
+            for at in 1..BIDS_MAX - w {
+                let mut p = parts(&[]);
+                p.5 = BIDS_MAX;
+                for i in 0..BIDS_MAX {
+                    p.0[i] = (BIDS_MAX - i) as u128 * S0;
+                    p.2[i] = i as u64 + 1;
+                }
+                let km: u32 = 0b1011_0110_1101_0011_0101_1001;
+                p.4 = km;
+                let (edge, segs, tok, claim, kmask, n) = (&mut p.0, &mut p.1, &mut p.2, &mut p.3, &mut p.4, &mut p.5);
+                drop_entries(edge, segs, tok, claim, kmask, n, at, w);
+                assert_eq!(*n, BIDS_MAX - w);
+                for i in 0..*n {
+                    let j = if i < at { i } else { i + w };
+                    assert_eq!((tok[i], *kmask >> i & 1), (j as u64 + 1, km >> j & 1), "w {w} at {at} entry {i}");
+                }
+                assert_eq!(*kmask >> *n, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn c_tail_kpool_zero_caps_the_tokens() {
+        let (f, top) = (S0 * 3 / 2, S0 * 24);
+        let left = 1u128 << 50;
+        let whole = c_tail(f, top, left, 0, u128::MAX).unwrap().expect("uncapped tail");
+        assert_eq!(whole.0.lo, f, "uncapped: the tail reaches f");
+        for k in [1u128, 0] {
+            let cap = whole.1 / 2;
+            let (sg, t) = c_tail(f, top, left, k, cap).unwrap().unwrap_or_else(|| panic!("kpool {k}: the capped tail refused"));
+            assert!(t <= cap && t * 100 >= cap * 99, "kpool {k}: {t} tokens of the cap {cap}");
+            assert!(sg.lo > f && sg.hi == top && sg.money - sg.f_in < left, "kpool {k}: the capped tail [x, top], x > f");
+        }
+    }
+
+    #[test]
+    fn near_f_never_overflows() {
+        let f = S0 * 3 / 2;
+        for d in [1u128, 2, 1 << 8, 1 << 16, 1 << 24, 1 << 32, 1 << 40] {
+            let p = f + d;
+            for m in [1u128, 1 << 40, 1 << 64, 1 << 100] {
+                worth_laying(f, p, m, u64::MAX).unwrap_or_else(|e| panic!("worth_laying d {d} m {m}: {e:?}"));
+                c_tail(f, p, m, 0, u128::MAX).unwrap_or_else(|e| panic!("c_tail d {d} m {m}: {e:?}"));
+                c_tail(f, p, m, m, u128::MAX).unwrap_or_else(|e| panic!("c_tail k d {d} m {m}: {e:?}"));
+                let mut out = [Seg::default(); 4];
+                mirror_memo(&ranges(), f, p, m, u64::MAX, false, Some(m), &mut out, &mut (0, 0)).unwrap_or_else(|e| panic!("mirror d {d} m {m}: {e:?}"));
+                k_piece(f, p, m, u64::MAX).unwrap_or_else(|e| panic!("k_piece d {d} m {m}: {e:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn mirror_c_finishing_c_is_the_mirror_and_the_tail_lays_to_f() {
+        let r = ranges();
+        let (f, top) = (S0 * 3 / 2, S0 * 24);
+        let (mut tails, mut at_f) = (0, 0);
+        for prem in [1u128 << 40, 1 << 50, 1 << 56, 1 << 60, 1 << 64, 1 << 70] {
+            let mut a = [Seg::default(); 4];
+            let mut b = [Seg::default(); 4];
+            let x = mirror_memo(&r, f, top, prem, u64::MAX, false, None, &mut a, &mut (0, 0)).unwrap();
+            let y = mirror_memo(&r, f, top, prem, u64::MAX, false, Some(0), &mut b, &mut (0, 0)).unwrap();
+            if x.2 == 0 || (x, a) == (y, b) {
+            } else {
+                tails += 1;
+                assert!(y.2 < x.2 && y.1 >= x.1, "the tail lays C's rest ({prem})");
+                let t = b[y.0 as usize - 1];
+                assert!(t.lo >= f, "kpool 0: the tail stays at or above f");
+                if t.lo == f {
+                    at_f += 1;
+                }
+            }
+        }
+        assert!(tails > 0, "a premium ran the ranges out");
+        assert!(at_f > 0, "an uncapped kpool-0 tail lays to f");
+        let mut a = [Seg::default(); 2];
+        let (nc, _, left, tailed) = mirror_memo(&r, f, top, 1 << 48, u64::MAX, false, Some(1 << 47), &mut a, &mut (0, 0)).unwrap();
+        assert_eq!(nc, 2);
+        assert!(tailed, "the tail flag");
+        let t = a[1];
+        assert!(t.lo > f && t.hi == a[0].lo, "the tail [x, C's last lo], x > f");
+        assert!(left < 1 << 20, "C's rest laid but rounding: {left}");
+        let ks = k_piece(f, t.lo, 1 << 47, u64::MAX).unwrap();
+        let (lt, lk) = (liquidity_for_money(t.lo, t.hi, t.money).unwrap(), liquidity_for_money(ks.lo, ks.hi, ks.money).unwrap());
+        assert!(lt.abs_diff(lk) * 1000 < lt, "one density: {lt} vs {lk}");
+        assert_eq!(ks.hi, t.lo, "no gap between the tail and K");
     }
 }

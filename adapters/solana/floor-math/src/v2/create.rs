@@ -88,12 +88,12 @@ fn edges(sqrt_p0: Sqrt, g: &RangeRow) -> Result<(Sqrt, Sqrt), MathError> {
 fn reset(book: &mut Book, sqrt_p0: Sqrt, fee: &RowFees) {
     let Book {
         sqrt_p, sqrt_f, sqrt_l_max, floor, floor_tokens, n_bands, band_edge, band_money, band_tokens, n_c, band_f, band_f_claim, ck_at_f,
-        ck_floor_tokens, kpot, k_at_f, k_floor_tokens,
+        ck_floor_tokens, kpot, k_at_f, k_floor_tokens, k_kept,
         fee_ppm, fee_start_ppm, sqrt_fee_a, sqrt_fee_b, graduated, own_fees, n_ranges, ranges,
     } = book;
     (*sqrt_p, *sqrt_f, *sqrt_l_max, *floor, *floor_tokens, *n_bands) = (sqrt_p0, 0, 0, 0, 0, 0);
     (*n_c, *ck_at_f, *ck_floor_tokens) = (0, 0, 0);
-    (*kpot, *k_at_f, *k_floor_tokens) = (true, 0, 0);
+    (*kpot, *k_at_f, *k_floor_tokens, *k_kept) = (true, 0, 0, 0);
     band_f.iter_mut().for_each(|x| *x = 0);
     band_f_claim.iter_mut().for_each(|x| *x = 0);
     band_edge.iter_mut().for_each(|x| *x = 0);
@@ -258,7 +258,8 @@ mod tests {
 
     #[test]
     fn create_agrees_with_quote_on_the_a9_11_grid() {
-        for d in [rows::wagmi(), rows::moonshot(), rows::floor_genesis(), rows::wagmi_genesis(1_000_000)] {
+        crate::v2::feasibility::test_rows::each("create agrees with quote", crate::v2::feasibility::test_rows::shipped(), |s| {
+            let d = &s.row;
             let row = from_design(&d).unwrap();
             for qd in [6u8, 8, 9, 18] {
                 for k in -4i32..=5 {
@@ -280,14 +281,15 @@ mod tests {
                     }
                 }
             }
-        }
+        });
         let bad = CreateCtx { token_decimals: 5, ..USDC };
         assert_eq!(quote_opens(&from_design(&rows::wagmi()).unwrap(), &bad), Err(MathError::QuoteRowCannotOpen));
     }
 
     #[test]
     fn create_opens_the_whole_market_at_the_launch_cap() {
-        for d in [rows::wagmi(), rows::moonshot(), rows::floor_genesis(), rows::wagmi_genesis(1_000_000)] {
+        crate::v2::feasibility::test_rows::each("create opens at the cap", crate::v2::feasibility::test_rows::shipped(), |s| {
+            let d = &s.row;
             let row = from_design(&d).unwrap();
             let l = create(&row, &USDC).unwrap();
             let b = &l.book;
@@ -298,27 +300,38 @@ mod tests {
             assert!((cap_of(&l) / d.launch_cap as f64 - 1.0).abs() < 1e-9, "{}: p0 at the cap", d.name);
             assert_eq!(b.ranges[0].sqrt_a, l.sqrt_p0);
             let raise = d.bonding_raise as f64 * 1e6;
-            assert!((l.raise as f64 / raise - 1.0).abs() < 1e-6, "{}: raise {} vs {raise}", d.name, l.raise);
-        }
+            let one_ppb = d.launch_cap as f64 * 1e6 / 1e9;
+            assert!((l.raise as f64 - raise).abs() < one_ppb, "{}: raise {} vs {raise}", d.name, l.raise);
+        });
     }
 
     #[test]
     fn team_buy_bounds_and_the_buy() {
-        let row = from_design(&rows::moonshot()).unwrap();
-        let (lo, hi) = team_buy_bounds(&row, &USDC).unwrap();
-        assert_eq!((lo, hi), (0, 2_000_000_000));
-        let mut l = create(&row, &USDC).unwrap();
-        let r = create_team_buy(&mut l, hi + 5, USDC.clock).unwrap();
-        assert_eq!(r.gross, hi + 5);
-        assert_eq!(r.net + r.fees.iter().sum::<u128>() + r.refund, hi + 5);
-        assert!(r.refund >= 5);
-        assert!(r.tokens > 0 && r.tokens <= l.book.ranges[0].tokens);
-        assert_eq!(create_team_buy(&mut l, 1, USDC.clock), Err(MathError::TeamBuyOverShare));
-        let mut l = create(&row, &USDC).unwrap();
-        let before = l.book;
-        let z = create_team_buy(&mut l, 0, USDC.clock).unwrap();
-        assert_eq!((z.tokens, z.net, z.refund), (0, 0, 0));
-        assert_eq!(l.book, before);
+        for l in rows::listed() {
+            let d = (l.row)();
+            let row = from_design(&d).unwrap();
+            let want_hi = d.team_buy_bounds().1 * 1_000_000;
+            let (lo, hi) = team_buy_bounds(&row, &USDC).unwrap();
+            assert_eq!((lo, hi), (0, want_hi), "{}", l.golden_name);
+            if l.kind == rows::ListedKind::Genesis {
+                assert_eq!(hi, 0, "{}", l.golden_name);
+            }
+            if hi == 0 {
+                continue;
+            }
+            let mut l = create(&row, &USDC).unwrap();
+            let r = create_team_buy(&mut l, hi + 5, USDC.clock).unwrap();
+            assert_eq!(r.gross, hi + 5);
+            assert_eq!(r.net + r.fees.iter().sum::<u128>() + r.refund, hi + 5);
+            assert!(r.refund >= 5);
+            assert!(r.tokens > 0 && r.tokens <= l.book.ranges[0].tokens);
+            assert_eq!(create_team_buy(&mut l, 1, USDC.clock), Err(MathError::TeamBuyOverShare));
+            let mut l = create(&row, &USDC).unwrap();
+            let before = l.book;
+            let z = create_team_buy(&mut l, 0, USDC.clock).unwrap();
+            assert_eq!((z.tokens, z.net, z.refund), (0, 0, 0));
+            assert_eq!(l.book, before);
+        }
     }
 
     #[test]
@@ -348,7 +361,8 @@ mod tests {
         use crate::v2::fees::{fee_total, PREGRAD_PPM};
         use crate::v2::trade;
         assert_eq!(PREGRAD_PPM, [0, 0, 4_000, 1_000, 0]);
-        for design in [rows::wagmi(), rows::moonshot()] {
+        crate::v2::feasibility::test_rows::each("a12 before graduation", crate::v2::feasibility::test_rows::traded(), |s| {
+            let design = &s.row;
             let row = from_design(&design).unwrap();
             let mut l = create(&row, &USDC).unwrap();
             assert!(!l.book.graduated && !l.book.own_fees, "{}", design.name);
@@ -361,14 +375,15 @@ mod tests {
             assert!(!l.book.graduated && s.unfilled == 0);
             assert_eq!(s.fees, pregrad_legs(s.gross), "{}: the sell", design.name);
             assert_eq!(s.out, s.gross - fee_total(&s.fees));
-        }
+        });
     }
 
     #[test]
     fn a12_the_first_trade_after_graduation_pays_the_curve() {
         use crate::v2::fees::{ppm_at, PREGRAD_PPM};
         use crate::v2::trade;
-        for design in [rows::wagmi(), rows::moonshot()] {
+        crate::v2::feasibility::test_rows::each("a12 after graduation", crate::v2::feasibility::test_rows::traded(), |s| {
+            let design = &s.row;
             let row = from_design(&design).unwrap();
             let mut l = create(&row, &USDC).unwrap();
             let g = trade::buy(&mut l.book, &l.split, l.supply, l.raise * 2, 0).unwrap();
@@ -388,7 +403,7 @@ mod tests {
             }
             let s = trade::sell(&mut l.book, &l.split, l.supply, b.tokens / 2, 0).unwrap();
             assert!(s.fees[0] > 0, "{}: a sell after graduation pays Backing", design.name);
-        }
+        });
     }
 
     #[test]

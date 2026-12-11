@@ -5,9 +5,10 @@ use common::{account, accounts, Accounts, BASE_MINT, QUOTE_MINT};
 use floor_amm_jupiter::amm::swap_metas;
 use floor_amm_jupiter::keys::{self, PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
 use floor_amm_jupiter::v2::layout::VERSION_V2;
-use floor_amm_jupiter::v2::{trade_hook_metas, FloorAmmV2, LaunchV2Account, FLOOR_HOOK_ID, SWAP_METAS_V2};
+use floor_amm_jupiter::v2::{trade_hook_metas, FloorAmmV2, LaunchV2Account, FLOOR_HOOK_ID, REF_VOLUME_BOOK_METAS, SWAP_METAS_V2};
 use floor_amm_jupiter::{swap_instruction_data, LABEL, SWAP_METAS};
 use jupiter_amm_interface::{Amm, AmmContext, KeyedAccount, QuoteParams, Swap, SwapMode, SwapParams};
+use solana_instruction::AccountMeta;
 use solana_pubkey::Pubkey;
 
 fn launch() -> LaunchV2Account {
@@ -60,8 +61,9 @@ fn trait_basics() {
     assert_eq!(a.get_reserve_mints(), vec![QUOTE_MINT, BASE_MINT]);
     assert_eq!(a.get_accounts_to_update(), vec![a.key(), QUOTE_MINT, BASE_MINT]);
     assert!(!a.has_dynamic_accounts() && !a.requires_update_for_reserve_mints() && !a.supports_exact_out() && !a.unidirectional());
-    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2);
+    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2 + REF_VOLUME_BOOK_METAS);
     assert_eq!(SWAP_METAS_V2, 25);
+    assert_eq!(a.get_accounts_len(), 26, "the program's 25 + the launch's RefVolumeBook (Q-V1 Option Y)");
     assert!(a.underlying_liquidities().is_none());
     assert!(a.is_active());
     assert_eq!(
@@ -79,9 +81,10 @@ fn swap_metas_are_the_nineteen_then_the_hooks_six() {
         let (i, o) = if is_buy { (QUOTE_MINT, BASE_MINT) } else { (BASE_MINT, QUOTE_MINT) };
         let p = sp(&jup, i, o, src, dst, auth);
         let s = a.get_swap_and_account_metas(&p).unwrap();
-        assert_eq!(s.account_metas.len(), SWAP_METAS_V2);
+        assert_eq!(s.account_metas.len(), SWAP_METAS_V2 + REF_VOLUME_BOOK_METAS);
         assert_eq!(s.account_metas[..SWAP_METAS], swap_metas(&a.key(), &BASE_MINT, &QUOTE_MINT, &TOKEN_PROGRAM_ID, &p, is_buy)[..]);
-        assert_eq!(s.account_metas[SWAP_METAS..], trade_hook_metas(&BASE_MINT, is_buy, &auth)[..]);
+        assert_eq!(s.account_metas[SWAP_METAS..SWAP_METAS_V2], trade_hook_metas(&BASE_MINT, is_buy, &auth)[..]);
+        assert_eq!(s.account_metas[SWAP_METAS_V2], AccountMeta::new(keys::ref_volume_book_pda(&a.key()), false));
         assert!(matches!(s.swap, Swap::Placeholder { .. }));
         assert_eq!(
             swap_instruction_data(&s.swap, 7).unwrap(),

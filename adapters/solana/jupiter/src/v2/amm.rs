@@ -9,9 +9,10 @@ use jupiter_amm_interface::{
 };
 use rust_decimal::Decimal;
 use solana_account::ReadableAccount;
+use solana_instruction::AccountMeta;
 use solana_pubkey::Pubkey;
 
-use super::hook::{SWAP_METAS_V2, SWAP_METAS_V2_QUOTE_HOOKED};
+use super::hook::{REF_VOLUME_BOOK_METAS, SWAP_METAS_V2, SWAP_METAS_V2_QUOTE_HOOKED};
 use super::layout::{LaunchV2Account, STATUS_LIVE_V2};
 use super::quote_mint::QuoteMint;
 use crate::amm::swap_accounts;
@@ -193,7 +194,8 @@ impl Amm for FloorAmmV2 {
         }
         let is_buy = self.is_buy(&swap_params.source_mint, &swap_params.destination_mint)?;
         let l = &self.launch;
-        let account_metas = full_swap_metas(&self.key, &l.base_mint, &l.quote_mint, &l.quote_token_program, self.quote_mint().hooked, &swap_accounts(swap_params), is_buy);
+        let mut account_metas = full_swap_metas(&self.key, &l.base_mint, &l.quote_mint, &l.quote_token_program, self.quote_mint().hooked, &swap_accounts(swap_params), is_buy);
+        account_metas.push(AccountMeta::new(keys::ref_volume_book_pda(&self.key), false));
         debug_assert_eq!(account_metas.len(), self.get_accounts_len());
         Ok(SwapAndAccountMetas { swap: placeholder(is_buy), account_metas })
     }
@@ -219,11 +221,7 @@ impl Amm for FloorAmmV2 {
     }
 
     fn get_accounts_len(&self) -> usize {
-        if self.quote_mint().hooked {
-            SWAP_METAS_V2_QUOTE_HOOKED
-        } else {
-            SWAP_METAS_V2
-        }
+        REF_VOLUME_BOOK_METAS + if self.quote_mint().hooked { SWAP_METAS_V2_QUOTE_HOOKED } else { SWAP_METAS_V2 }
     }
 
     fn underlying_liquidities(&self) -> Option<HashSet<Pubkey>> {

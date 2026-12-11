@@ -133,7 +133,7 @@ fn buy_inner<M: Lg>(b: &mut Book, row: &SplitRow, sup: Supply, gross: u128, min:
             b.sqrt_f = sp.sqrt_f_new;
         }
         let (add, take) = pots_of(&sp);
-        rl = relay_pots(b, row, add, take, s_new)?;
+        rl = relay_pots(b, row, add, take, s_new)?; #[cfg(not(target_os = "solana"))] super::recycle::recycle(b, row.recycle);
     }
     Ok(BookBuy {
         gross,
@@ -200,7 +200,7 @@ fn sell_inner<M: Lg>(b: &mut Book, row: &SplitRow, sup: Supply, tokens: u64, min
         return Err(MathError::SlippageExceeded);
     }
     b.floor = add(b.floor, fees[LEG_BACKING])?;
-    let rl = if b.graduated { relay_pots(b, row, Pots::default(), Pots::default(), s_circ(b, sup)?)? } else { Relay::default() };
+    let rl = if b.graduated { relay_pots(b, row, Pots::default(), Pots::default(), s_circ(b, sup)?)? } else { Relay::default() }; #[cfg(not(target_os = "solana"))] super::recycle::recycle(b, row.recycle);
     Ok(BookSell {
         tokens_in: tokens,
         unfilled: tokens - walked.tokens,
@@ -230,7 +230,7 @@ pub fn sell(book: &mut Book, row: &SplitRow, sup: Supply, tokens: u64, min_out: 
 }
 
 pub fn quote_buy_mut(book: &mut Book, row: &SplitRow, sup: Supply, gross: u128, u: &mut Undo) -> Result<BookBuy, MathError> {
-    let r = buy_with(book, row, sup, gross, 0, u);
+    #[cfg(not(target_os = "solana"))] let row = &no_recycle(row); let r = buy_with(book, row, sup, gross, 0, u);
     if r.is_ok() {
         u.rollback(book);
     }
@@ -238,11 +238,16 @@ pub fn quote_buy_mut(book: &mut Book, row: &SplitRow, sup: Supply, gross: u128, 
 }
 
 pub fn quote_sell_mut(book: &mut Book, row: &SplitRow, sup: Supply, tokens: u64, u: &mut Undo) -> Result<BookSell, MathError> {
-    let r = sell_with(book, row, sup, tokens, 0, u);
+    #[cfg(not(target_os = "solana"))] let row = &no_recycle(row); let r = sell_with(book, row, sup, tokens, 0, u);
     if r.is_ok() {
         u.rollback(book);
     }
     r
+}
+
+#[cfg(not(target_os = "solana"))]
+fn no_recycle(row: &SplitRow) -> SplitRow {
+    SplitRow { recycle: super::recycle::RECYCLE_OFF, ..*row }
 }
 
 #[cfg(not(target_os = "solana"))]
@@ -369,7 +374,7 @@ fn quote_buy_lite_in<M: Lg + ?Sized>(book: &Book, cps: Option<&super::book::Walk
     b.floor = add(b.floor, fees[LEG_BACKING])?;
     if b.graduated {
         let s_new = s_circ(&b, sup)?;
-        if point && !super::marginal::range_sells_at(&b, b.sqrt_p) {
+        if point && (row.recycle != super::recycle::RECYCLE_OFF || !super::marginal::range_sells_at(&b, b.sqrt_p)) {
             let inp = SplitIn {
                 sqrt_f: b.sqrt_f,
                 sqrt_p1: b.sqrt_p,
@@ -388,6 +393,7 @@ fn quote_buy_lite_in<M: Lg + ?Sized>(book: &Book, cps: Option<&super::book::Walk
             }
             let (add, take) = pots_of(&sp);
             relay_pots(&mut b, row, add, take, s_new)?;
+            super::recycle::recycle(&mut b, row.recycle);
         }
     }
     let next = if point { super::marginal::buy_point_with(&b, &mut acc.memo) } else { None };
@@ -479,6 +485,7 @@ fn quote_sell_lite_in<M: Lg + ?Sized>(book: &Book, cps: Option<&super::book::Wal
         let circ = s_circ(&b, sup)?;
         if want == SellNext::Relaid {
             relay_pots(&mut b, row, Pots::default(), Pots::default(), circ)?;
+            super::recycle::recycle(&mut b, row.recycle);
         }
     }
     let next = match want {

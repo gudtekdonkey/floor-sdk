@@ -58,15 +58,15 @@ fn first_book() -> LaunchV2Account {
 #[test]
 fn a_buy_walks_at_most_sixteen_pieces_and_refunds_the_rest() {
     let g = load("oracle/launch_book");
-    let mut books: Vec<(String, floor_math::v2::book::Book)> = g["cases"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), book(&c["state_in"]))).collect();
-    for (name, row) in [("wagmi", rows::wagmi()), ("moonshot", rows::moonshot()), ("hodl", rows::hodl()), ("wagmi-70", rows::wagmi70())] {
+    let mut books: Vec<(String, floor_math::v2::book::Book, Option<rows::Row>)> = g["cases"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), book(&c["state_in"]), None)).collect();
+    for (name, row) in [("wagmi", rows::wagmi()), ("moonshot", rows::moonshot()), ("hodl", rows::hodl()), ("wagmi-70", rows::wagmi70()), ("chad", rows::chad())] {
         let rv = from_design(&row).unwrap();
         let ctx = CreateCtx { quote_decimals: 6, quote_usd_cents_x64: 100u128 << 64, token_decimals: 6, clock: Default::default() };
-        books.push((format!("fresh {name}"), create(&rv, &ctx).unwrap().book));
+        books.push((format!("fresh {name}"), create(&rv, &ctx).unwrap().book, Some(row)));
     }
     let (mut capped, mut seen) = (0, 0);
-    for (id, b) in &books {
-        let l = launch(b);
+    for (id, b, own) in &books {
+        let l = own.as_ref().map_or_else(|| launch(b), |r| launch_row(b, r));
         let a = amm(&l);
         let (row, sup) = (l.split_row(), l.supply());
         for gross in [u64::MAX / 4, 1u64 << 50, 1u64 << 40, 10_000_000_000_000] {
@@ -151,13 +151,14 @@ fn a_launch_token_quote_sends_its_six_and_the_ref_position() {
     hook[32..].copy_from_slice(FLOOR_HOOK_ID.as_ref());
     let a = amm_with_quote(&l, mint_with(EXT_TRANSFER_HOOK, &hook), 0);
     assert!(a.quote_mint().hooked);
-    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2_QUOTE_HOOKED);
+    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2_QUOTE_HOOKED + 1, "+ the launch's RefVolumeBook (Q-V1 Option Y)");
     assert_eq!(SWAP_METAS_V2_QUOTE_HOOKED, 32);
     let (jup, auth) = (Pubkey::new_unique(), Pubkey::new_unique());
     let launch = a.key();
     for is_buy in [true, false] {
         let m = a.get_swap_and_account_metas(&swap(&jup, is_buy, auth)).unwrap().account_metas;
-        assert_eq!(m.len(), 32);
+        assert_eq!(m.len(), 33);
+        assert_eq!(m[32].pubkey, keys::ref_volume_book_pda(&launch), "the book LAST (Q-V1 Option Y)");
         assert_eq!(m[SWAP_METAS..SWAP_METAS_V2], trade_hook_metas(&BASE_MINT, is_buy, &auth)[..], "rem[5..=10]: the base's six");
         let (src, dst) = if is_buy { (auth, launch) } else { (launch, auth) };
         assert_eq!(m[SWAP_METAS_V2..SWAP_METAS_V2 + 6], hook_metas(&QUOTE_MINT, &src, &dst)[..], "rem[11..=16]: the quote's six");
@@ -172,7 +173,7 @@ fn a_launch_token_quote_sends_its_six_and_the_ref_position() {
     for d in [mint_with(EXT_TRANSFER_HOOK, &other), mint_data(0, 6)] {
         let a = amm_with_quote(&l, d, 0);
         assert!(!a.quote_mint().hooked);
-        assert_eq!(a.get_swap_and_account_metas(&swap(&jup, true, auth)).unwrap().account_metas.len(), SWAP_METAS_V2);
+        assert_eq!(a.get_swap_and_account_metas(&swap(&jup, true, auth)).unwrap().account_metas.len(), SWAP_METAS_V2 + 1);
     }
 }
 
@@ -188,4 +189,15 @@ fn update_reads_the_quote_mint_all_or_nothing() {
     assert!(!a.is_active());
     a.update(accounts([(key, acc)])).unwrap();
     assert!(a.is_active());
+}
+
+#[test]
+fn a_launch_carries_its_own_rows_split_constants() {
+    let ctx = CreateCtx { quote_decimals: 6, quote_usd_cents_x64: 100u128 << 64, token_decimals: 6, clock: Default::default() };
+    assert_ne!(rows::chad().phi_bps, rows::moonshot().phi_bps);
+    for row in [rows::chad(), rows::moonshot()] {
+        let rv = from_design(&row).unwrap();
+        let l = launch_row(&create(&rv, &ctx).unwrap().book, &row);
+        assert_eq!((l.phi_bps, l.ck_bps), (rv.phi_bps, rv.ck_target_bps));
+    }
 }

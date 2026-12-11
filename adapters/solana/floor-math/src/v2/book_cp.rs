@@ -12,6 +12,7 @@ struct Scal {
     ck_floor_tokens: u64,
     k_at_f: u128,
     k_floor_tokens: u64,
+    k_kept: u32,
     graduated: bool,
 }
 
@@ -27,6 +28,7 @@ impl Scal {
             ck_floor_tokens: b.ck_floor_tokens,
             k_at_f: b.k_at_f,
             k_floor_tokens: b.k_floor_tokens,
+            k_kept: b.k_kept,
             graduated: b.graduated,
         }
     }
@@ -41,6 +43,7 @@ impl Scal {
         b.ck_floor_tokens = self.ck_floor_tokens;
         b.k_at_f = self.k_at_f;
         b.k_floor_tokens = self.k_floor_tokens;
+        b.k_kept = self.k_kept;
         b.graduated = self.graduated;
     }
 }
@@ -320,10 +323,10 @@ impl Book {
                 self.band_f_claim[j] = add(self.band_f_claim[j], d_f)?;
                 self.band_money[j] -= q;
                 self.band_tokens[j] += dx;
-                if j < self.n_c as usize {
-                    w.from_c += q;
-                } else {
+                if self.is_k(j) {
                     w.from_k += q;
+                } else {
+                    w.from_c += q;
                 }
                 self.sqrt_p = p2;
                 rem -= dx;
@@ -334,7 +337,7 @@ impl Book {
                     self.floor = add(self.floor, self.band_money[j])?;
                     let rest = self.band_money[j] - self.band_f[j];
                     self.ck_at_f = add(self.ck_at_f, rest)?;
-                    if self.k_seg() == Some(j) {
+                    if self.kpot && self.is_k(j) {
                         self.k_at_f = add(self.k_at_f, rest)?;
                     }
                     self.band_money[j] = 0;

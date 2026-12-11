@@ -11,6 +11,8 @@ pub mod marginal;
 pub mod milestones;
 pub mod preset;
 pub mod quote;
+#[cfg(not(target_os = "solana"))]
+pub mod recycle;
 pub mod relay;
 pub mod rows;
 pub mod split;
