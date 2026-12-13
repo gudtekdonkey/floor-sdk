@@ -57,6 +57,8 @@ export const INDEXER_ROUTES = {
   claimHistory: { pattern: "/floor-amm/wallets/<wallet>/claims", keys: ["limit", "cursor"] },
   firsts: { pattern: "/floor-amm/wallets/<wallet>/firsts", keys: [] },
   walletStats: { pattern: "/floor-amm/wallets/<wallet>/stats", keys: [] },
+  freshLauncher: { pattern: "/floor-amm/wallets/<wallet>/fresh-launcher", keys: [] },
+  freshBuyers: { pattern: "/floor-amm/launches/<launch>/fresh-buyers", keys: [] },
   cobuys: { pattern: "/floor-amm/wallets/<wallet>/cobuys", keys: ["limit"] },
   firstsMany: { pattern: "/floor-amm/wallets/firsts", keys: ["wallets", "fields"] },
   positionsMany: { pattern: "/floor-amm/wallets/positions", keys: ["wallets"] },
@@ -414,6 +416,8 @@ export const indexerPath = {
   claimHistory: (w: string, q: WalletPage = {}): string => walletPath(w, `/claims${query({ limit: q.limit, cursor: q.cursor })}`),
   firsts: (w: string): string => walletPath(w, "/firsts"),
   walletStats: (w: string): string => walletPath(w, "/stats"),
+  freshLauncher: (w: string): string => walletPath(w, "/fresh-launcher"),
+  freshBuyers: (id: string): string => launchPath(id, "/fresh-buyers"),
 
   cobuys: (w: string, q: { limit?: number } = {}): string => walletPath(w, `/cobuys${query({ limit: q.limit })}`),
 

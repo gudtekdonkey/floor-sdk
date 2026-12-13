@@ -46,6 +46,18 @@ export const DEX_SUMMARY = object({
   trades: int,
   graduated: bool,
   unlisted: bool,
+
+  athPriceNative: optional(nullable(decimal)),
+
+  athMarketCapQuote: optional(nullable(decimal)),
+
+  athMarketCapUsd: optional(nullable(decimal)),
+
+  floorPriceUsd: optional(nullable(decimal)),
+
+  floorMarketCapQuote: optional(decimal),
+
+  floorMarketCapUsd: optional(nullable(decimal)),
 });
 export type DexSummary = Infer<typeof DEX_SUMMARY>;
 

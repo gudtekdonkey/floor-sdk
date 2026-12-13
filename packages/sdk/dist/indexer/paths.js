@@ -52,6 +52,8 @@ export const INDEXER_ROUTES = {
   claimHistory: { pattern: "/floor-amm/wallets/<wallet>/claims", keys: ["limit", "cursor"] },
   firsts: { pattern: "/floor-amm/wallets/<wallet>/firsts", keys: [] },
   walletStats: { pattern: "/floor-amm/wallets/<wallet>/stats", keys: [] },
+  freshLauncher: { pattern: "/floor-amm/wallets/<wallet>/fresh-launcher", keys: [] },
+  freshBuyers: { pattern: "/floor-amm/launches/<launch>/fresh-buyers", keys: [] },
   cobuys: { pattern: "/floor-amm/wallets/<wallet>/cobuys", keys: ["limit"] },
   firstsMany: { pattern: "/floor-amm/wallets/firsts", keys: ["wallets", "fields"] },
   positionsMany: { pattern: "/floor-amm/wallets/positions", keys: ["wallets"] },
@@ -248,6 +250,8 @@ export const indexerPath = {
   claimHistory: (w        , q             = {})         => walletPath(w, `/claims${query({ limit: q.limit, cursor: q.cursor })}`),
   firsts: (w        )         => walletPath(w, "/firsts"),
   walletStats: (w        )         => walletPath(w, "/stats"),
+  freshLauncher: (w        )         => walletPath(w, "/fresh-launcher"),
+  freshBuyers: (id        )         => launchPath(id, "/fresh-buyers"),
 
   cobuys: (w        , q                     = {})         => walletPath(w, `/cobuys${query({ limit: q.limit })}`),
 

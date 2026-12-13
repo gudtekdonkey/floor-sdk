@@ -64,6 +64,8 @@ export interface RouteArgs {
   claimHistory: W & WalletPage;
   firsts: W;
   walletStats: W;
+  freshLauncher: W;
+  freshBuyers: { launch: string };
   cobuys: W & { limit?: number };
   firstsMany: { wallets: readonly string[]; fields?: "floorTrade" };
   positionsMany: { wallets: readonly string[] };
@@ -143,6 +145,8 @@ export const routePath: { [N in RouteName]: (a: RouteArgs[N]) => string } = {
   claimHistory: ({ wallet, ...q }) => indexerPath.claimHistory(wallet, q),
   firsts: (a) => indexerPath.firsts(a.wallet),
   walletStats: (a) => indexerPath.walletStats(a.wallet),
+  freshLauncher: (a) => indexerPath.freshLauncher(a.wallet),
+  freshBuyers: (a) => indexerPath.freshBuyers(a.launch),
   cobuys: ({ wallet, ...q }) => indexerPath.cobuys(wallet, q),
   firstsMany: (a) => indexerPath.firstsMany(a.wallets, { fields: a.fields }),
   positionsMany: (a) => indexerPath.positionsMany(a.wallets),

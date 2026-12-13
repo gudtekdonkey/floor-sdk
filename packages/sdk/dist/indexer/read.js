@@ -136,6 +136,8 @@ export const readClaimHistory = (get     , wallet        , q             = {})  
 export const readClaimView = (get     , wallet        , q             = {})                       => readRoute(get, indexerPath.claimView(wallet, q), B.CLAIM_VIEW);
 export const readFirsts = (get     , wallet        )                                              => readRoute(get, indexerPath.firsts(wallet), B.FIRSTS);
 export const readWalletStats = (get     , wallet        )                         => readRoute(get, indexerPath.walletStats(wallet), B.WALLET_STATS);
+export const readFreshLauncher = (get     , wallet        )                           => readRoute(get, indexerPath.freshLauncher(wallet), B.FRESH_LAUNCHER);
+export const readFreshBuyers = (get     , launch        )                         => readRoute(get, indexerPath.freshBuyers(launch), B.FRESH_BUYERS);
 
 export const readCobuys = (get     , wallet        , q                     = {})                    => readRoute(get, indexerPath.cobuys(wallet, q), B.COBUYS);
 

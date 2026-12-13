@@ -28,6 +28,8 @@ export function fromEvmRead(id        , r                   )             {
   };
 }
 
+                                                                       
+
 const needsProof = (p        )          => p !== PROOF_NONE;
 
 export function agencyDealStatus(deal            , now        , opts                   = {})                      {

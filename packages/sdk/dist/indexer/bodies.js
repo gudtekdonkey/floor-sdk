@@ -140,9 +140,19 @@ const LISTED_FIELDS = {
   volumePrev1hUsd: nullable(decimal),
   marketCapUsd: nullable(decimal),
 
-  athPrice: nullable(big),
+  athPriceX64: nullable(big),
 
   athPriceUsd: nullable(decimal),
+
+  athMarketCap: optional(nullable(big)),
+
+  athMarketCapUsd: optional(nullable(decimal)),
+
+  floorPriceUsd: optional(nullable(decimal)),
+
+  floorMarketCap: optional(big),
+
+  floorMarketCapUsd: optional(nullable(decimal)),
 
   trendingScore: nullable(big),
 
@@ -340,13 +350,18 @@ export const CANDLE = object({
   sells: int,
 
   floorX64: optional(nullable(big)),
+
+  circulating: optional(nullable(big)),
+
+  marketCapHigh: optional(nullable(big)),
+  marketCapLow: optional(nullable(big)),
 });
 
 export const MCAP_INTERVALS = ["1h", "1d"]         ;
 
 export const MCAP_PAGE_MAX = 2_000;
 
-export const MCAP_POINT = object({ time: int, marketCap: big, supply: big, priceX64: big });
+export const MCAP_POINT = object({ time: int, marketCap: big, circulating: big, priceX64: big });
 
 export const MCAP = object({ indexed, launch: str, interval: oneOf(...MCAP_INTERVALS), points: array(MCAP_POINT), next: nullable(int) });
 
@@ -383,7 +398,7 @@ export const CANDLE_BUNDLE = object({
   pages: record(object({ interval: str, seconds: int, from: int, to: int, candles: array(CANDLE) })),
 });
 
-export const HIGH = object({ timestamp: int, block: int, txnId: nullable(str), txnIndex: int, eventIndex: int, priceX64: big, supply: big, marketCap: big });
+export const HIGH = object({ timestamp: int, block: int, txnId: nullable(str), txnIndex: int, eventIndex: int, priceX64: big, supply: big, circulating: big, marketCap: big });
 
 export const HIGHS = object({ indexed, launch: str, first: nullable(HIGH), highs: array(HIGH), more: bool });
 
@@ -520,6 +535,13 @@ export const WALLET_STATS = object({
     biggestLoss: nullable(object({ usd: decimal, launch: str })),
     early: object({ firstBuyers: int, firstMinutes: int, buyersN: int, windowS: int }),
     avgHoldS: nullable(int),
+
+    avgFirstSellS: optional(nullable(int)),
+    firstSell: optional(object({ launches: int, sold: int, unsold: int, avgSoldOnlyS: nullable(int) })),
+
+    entryMcap: optional(object({ avgUsd: nullable(decimal), medianUsd: nullable(decimal), launches: int, usdMissing: int })),
+
+    exitMultiple: optional(object({ meanBps: nullable(int), medianBps: nullable(int), positions: int })),
     resaleBps: nullable(int),
   }),
   member: object({
@@ -537,8 +559,20 @@ export const WALLET_STATS = object({
   }),
   creator: object({
     launches: int, graduated: int, graduationBps: nullable(int), medianGraduateS: nullable(int),
-    peakMcap: object({ bestUsd: nullable(decimal), bestLaunch: nullable(str), medianUsd: nullable(decimal) }),
+    peakMcap: object({ bestUsd: nullable(decimal), bestLaunch: nullable(str), medianUsd: nullable(decimal), avgUsd: optional(nullable(decimal)) }),
+
+    currentMcap: optional(object({ avgUsd: nullable(decimal), medianUsd: nullable(decimal), launches: int, usdMissing: int })),
     volume: STATS_MONEY, holders: int, activeLaunches: int, activeWindowS: int,
+
+    uniqueHolders: optional(object({ allTime: int, current: int, repeat: int, repeatBps: nullable(int), windowS: int })),
+
+    snipers: optional(object({ launches: int, wallets: int, avgSupplyBps: nullable(int), maxSupplyBps: nullable(int), windowS: int })),
+
+    teamSold24h: optional(object({ launches: int, launchesSold: int, maxTeamSold24hBps: nullable(int), maxSupplyBps: nullable(int), windowS: int })),
+
+    retention: optional(array(object({ day: int, launches: int, avgBps: int }))),
+
+    teamShareParts: optional(object({ teamFee: STATS_MONEY, teamMilestone: STATS_MONEY })),
     teamBuy: object({ launches: int, tokens: big, cost: STATS_MONEY, unsplit: int, toOtherPlaces: big }),
     teamSlot: object({ launches: int, members: int, maxMembers: int }),
     refs: object({ takenFromTeamShare: STATS_MONEY }),
@@ -734,10 +768,19 @@ export const CLAIM_VIEW = object({
   }),
 });
 
-export const FIRSTS_ROW = object({ firstActivityAt: nullable(int), firstFloorTradeAt: nullable(int) });
+export const FIRSTS_ROW = object({ firstActivityAt: nullable(int), firstFloorTradeAt: nullable(int), txs: optional(nullable(int)), fresh: optional(nullable(bool)) });
 
-export const FIRSTS = object({ indexed, wallet: str, firstActivityAt: nullable(int), firstFloorTradeAt: nullable(int) });
+export const FIRSTS = object({ indexed, wallet: str, firstActivityAt: nullable(int), firstFloorTradeAt: nullable(int), txs: optional(nullable(int)), fresh: optional(nullable(bool)) });
 export const FIRSTS_MANY = object({ indexed, wallets: record(FIRSTS_ROW) });
+
+export const FRESH_SHARE = object({ launch: str, buyers: int, fresh: int, unknown: int, freshBps: nullable(int) });
+
+export const FRESH_BUYERS = object({ indexed, launch: str, buyers: int, fresh: int, unknown: int, freshBps: nullable(int), buyersN: int });
+
+export const FRESH_LAUNCHER = object({
+  indexed, wallet: str, launches: array(FRESH_SHARE), launchesOwned: int, avgFreshBps: nullable(int), mark: bool,
+  buyersN: int, launchesN: int, minLaunches: int, markBps: int,
+});
 
 export const POSITIONS_MANY = object({ indexed, wallets: record(array(object({ launch: str, token: str, quote: str, tokens: big }))) });
 

@@ -146,6 +146,8 @@ export const readClaimHistory = (get: Get, wallet: string, q: WalletPage = {}): 
 export const readClaimView = (get: Get, wallet: string, q: WalletPage = {}): Promise<B.ClaimView> => readRoute(get, indexerPath.claimView(wallet, q), B.CLAIM_VIEW);
 export const readFirsts = (get: Get, wallet: string): Promise<At & { wallet: string } & B.Firsts> => readRoute(get, indexerPath.firsts(wallet), B.FIRSTS);
 export const readWalletStats = (get: Get, wallet: string): Promise<B.WalletStats> => readRoute(get, indexerPath.walletStats(wallet), B.WALLET_STATS);
+export const readFreshLauncher = (get: Get, wallet: string): Promise<B.FreshLauncher> => readRoute(get, indexerPath.freshLauncher(wallet), B.FRESH_LAUNCHER);
+export const readFreshBuyers = (get: Get, launch: string): Promise<B.FreshBuyers> => readRoute(get, indexerPath.freshBuyers(launch), B.FRESH_BUYERS);
 
 export const readCobuys = (get: Get, wallet: string, q: { limit?: number } = {}): Promise<B.Cobuys> => readRoute(get, indexerPath.cobuys(wallet, q), B.COBUYS);
 

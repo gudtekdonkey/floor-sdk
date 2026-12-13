@@ -24,10 +24,10 @@ export function launchPrices(b: { sqrtP: Sqrt; sqrtF: Sqrt; ranges: readonly { s
   return { p0X64: exactPriceX64(b.ranges[0]?.sqrtA ?? 0n), priceX64: exactPriceX64(b.sqrtP), floorX64: exactPriceX64(b.sqrtF) };
 }
 
-export function marketCapV2(b: Book, liveSupply: bigint): bigint {
-  if (liveSupply < 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: u64 math units`);
+export function marketCapV2(b: Book, circulating: bigint): bigint {
+  if (circulating < 0n || circulating > U64_MAX) throw new RangeError(`circulating ${circulating}: u64 math units`);
   const s = nextBuySqrt(b);
-  return (s * s * liveSupply) >> BigInt(2 * FRAC);
+  return (s * s * circulating) >> BigInt(2 * FRAC);
 }
 
 export function dexLiquidityV2(b: Book): bigint {
@@ -88,12 +88,18 @@ export interface FeesAtMarketCapV2 {
   ppm: number[];
   rates: FeeRates;
 }
-export function feesAtMarketCapV2(b: Book, marketCap: bigint, liveSupply: bigint): FeesAtMarketCapV2 {
-  if (liveSupply <= 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: 1 ..= u64 math units`);
+export function feesAtMarketCapV2(b: Book, marketCap: bigint, circulating: bigint): FeesAtMarketCapV2 {
+  if (circulating <= 0n || circulating > U64_MAX) throw new RangeError(`circulating ${circulating}: 1 ..= u64 math units`);
   if (marketCap < 0n) throw new RangeError("marketCap < 0");
-  const sqrtP = isqrt((marketCap << BigInt(2 * FRAC)) / liveSupply);
+  const sqrtP = isqrt((marketCap << BigInt(2 * FRAC)) / circulating);
   const ppm = feesAt(b, sqrtP);
   return { sqrtP, ppm, rates: ratesOf(ppm) };
+}
+
+const N_DESIGN = 1_000_000_000_000_000n;
+
+export function feesAtDesignCap(b: Book, designCap: bigint): FeesAtMarketCapV2 {
+  return feesAtMarketCapV2(b, designCap, N_DESIGN);
 }
 
 export type LaunchStageV2 = "window" | "stack" | "tail";
@@ -141,14 +147,15 @@ export interface LaunchDisplayV2 {
   nextBuyPriceX64: bigint;
 
   prices: LaunchPrices;
-  marketCap: bigint;
+
+  marketCap: bigint | null;
   dexLiquidity: bigint;
   graduated: boolean;
   curve: CurveViewV2;
   stack: StackViewV2;
 }
-export function launchDisplayV2(b: Book, liveSupply: bigint): LaunchDisplayV2 {
-  return { nextBuyPriceX64: nextBuyPriceX64(b), prices: launchPrices(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
+export function launchDisplayV2(b: Book, circulating: bigint | null): LaunchDisplayV2 {
+  return { nextBuyPriceX64: nextBuyPriceX64(b), prices: launchPrices(b), marketCap: circulating === null ? null : marketCapV2(b, circulating), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
 }
 
 export type ExactOutErrorCode = "Zero" | "Overflow" | "OutOfReach";

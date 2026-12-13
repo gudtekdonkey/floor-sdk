@@ -2,6 +2,36 @@
 
 All notable changes to `@floorlaunchpad/sdk`. The version follows semver; while the major number is 0, a minor bump may rename or remove an export and a patch bump never does.
 
+## 0.8.3
+
+0.8.3 follows 0.8.2 and runs against the same programs. It changes what a reported market cap means: the price × the
+circulating supply, no longer × the live supply. Nothing in the programs moves.
+
+Breaking (market cap = price × the CIRCULATING supply; was × the live supply N): `marketCapV2(b, circulating)`,
+`feesAtMarketCapV2(b, marketCap, circulating)` and `launchDisplayV2(b, circulating | null)` keep their signatures but the
+supply argument is now the circulating supply (`circulatingOf().sCirc` on EVM); a caller still passing N gets the old figure.
+`LaunchDisplayV2.marketCap` is nullable (null where the circulating supply was not read). `MCAP_POINT.supply` is RENAMED
+`circulating`. Every served market cap (`marketCap`, `athMarketCap*`, `floorMarketCap*`, partner `marketCapQuote`, the
+`highs` route's `marketCap` and its `atLeast`, wallet stats' entry / peak / current) is × the circulating supply then.
+Added: `feesAtDesignCap(b, designCap)` (a preset level, a price × the 1B minted); `HIGH.circulating`; on `CANDLE`
+(optional) `circulating`, `marketCapHigh`, `marketCapLow`. Unchanged: the deal escrow's `marketCapV2Escrow` (√p² × N) and
+the preset rows' design levels, which are prices written as price × 1B tokens.
+
+Breaking (the launch rows): `LISTED_LAUNCH` / `LAUNCH_SEARCH` read `athPriceX64` (renamed from `athPrice`, the Q64.64 suffix
+the other prices carry); `athPrice` is no longer served or decoded. Added (optional): `athMarketCap`, `athMarketCapUsd`,
+`floorPriceUsd`, `floorMarketCap`, `floorMarketCapUsd` on the rows; `athPriceNative`, `athMarketCapQuote`, `athMarketCapUsd`,
+`floorPriceUsd`, `floorMarketCapQuote`, `floorMarketCapUsd` on `DEX_SUMMARY`. The floor market cap is the floor × the
+circulating supply: never above the market cap, and it falls when holders sell into the program or burn.
+
+Added (optional, wallet stats): `WALLET_STATS.trader` `avgFirstSellS`, `firstSell`, `entryMcap`, `exitMultiple`;
+`WALLET_STATS.creator` `peakMcap.avgUsd`, `currentMcap`, `uniqueHolders`, `snipers`, `teamSold24h`, `retention`,
+`teamShareParts`. `FIRSTS` / `FIRSTS_ROW` `txs` and `fresh` (fewer than 3 transactions OR a first transaction under 180 days
+old). New routes `freshBuyers` (`launches/<id>/fresh-buyers`, `FRESH_BUYERS`, `readFreshBuyers`) and `freshLauncher`
+(`wallets/<w>/fresh-launcher`, `FRESH_LAUNCHER`, `readFreshLauncher`).
+
+Publish only after the indexer serving the site runs this build: an older one serves the market cap × N and none of the
+new fields, which this SDK reads as absent.
+
 ## 0.8.2
 
 0.8.2 carries the Agency Deal; a trade names the trading app that sent it; `RefSlices` names the wallet whose trader referrers

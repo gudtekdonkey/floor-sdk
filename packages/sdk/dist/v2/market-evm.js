@@ -41,7 +41,7 @@ export function decodeLaunchReadsV2(r                                        , o
   const displayBook = math?.book ?? evmSettleInputsV2(book, NO_ROW, { live: supply, dead: 0n }, opts.msCapPpm, curve).book;
   return {
     book, supply, curve, circulating, bidMoney: r.bidMoney === null ? null : decodeBidMoney(r.bidMoney),
-    math, display: launchDisplayV2(displayBook, supply),
+    math, display: launchDisplayV2(displayBook, circulating?.sCirc ?? null),
   };
 }
 

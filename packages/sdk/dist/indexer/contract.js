@@ -405,6 +405,8 @@ export const INDEXER_CONTRACT = {
   firsts: site({ pattern: "/floor-amm/wallets/<wallet>/firsts", errors: WALLET_ERR, body: B.FIRSTS }),
 
   walletStats: site({ pattern: "/floor-amm/wallets/<wallet>/stats", v2: true, errors: WALLET_ERR, body: B.WALLET_STATS }),
+  freshLauncher: site({ pattern: "/floor-amm/wallets/<wallet>/fresh-launcher", errors: WALLET_ERR, body: B.FRESH_LAUNCHER }),
+  freshBuyers: site({ pattern: "/floor-amm/launches/<launch>/fresh-buyers", v2: true, errors: LAUNCH_ERR, body: B.FRESH_BUYERS }),
 
   cobuys: site({ pattern: "/floor-amm/wallets/<wallet>/cobuys", query: { limit: LIMIT(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX) }, page: limit(COBUYS_PAGE_DEFAULT, COBUYS_PAGE_MAX), errors: WALLET_ERR, body: B.COBUYS }),
   firstsMany: site({ pattern: "/floor-amm/wallets/firsts", query: { wallets: { kind: "list", doc: "the wallets", required: true, min: 1, max: FIRSTS_MAX }, fields: { kind: "enum", doc: "floorTrade: the first FLOOR trade from the fold only, no node read; firstActivityAt is null (not read)", values: ["floorTrade"] } }, errors: WALLET_ERR, body: B.FIRSTS_MANY }),
