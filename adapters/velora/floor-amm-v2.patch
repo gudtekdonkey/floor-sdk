@@ -1092,7 +1092,7 @@ index 00000000..788bca6e
 +  [b.feeStartPpm.map(BigInt), b.sqrtFeeA, b.sqrtFeeB],
 +];
 +
-+/** A curve launch: its fees move with market cap (`sqrtFeeB` 0 = flat). */
++/** A curve launch: its fees follow a curve on price (`sqrtFeeB` 0 = flat). */
 +const hasCurve = (b: Book): boolean => b.sqrtFeeB !== 0n;
 +
 +/** The book the views give: all but the per-range Milestone cap, which the walk never reads. */

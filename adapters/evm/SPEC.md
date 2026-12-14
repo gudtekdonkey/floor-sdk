@@ -58,7 +58,7 @@ Rules every quote must keep:
 - Fees are ON TOP of every buy and sell, on the trade's quote leg, each rounded up, five legs in this order: the Backing
   Fee (into the floor), the Team Fee, the Platform fee, the `$FLOOR` fee and the Holder Fee. They are already in every
   quote's amount out. Before graduation (the Bonding window) only the Platform fee (0.40 %) and the `$FLOOR` fee (0.10 %)
-  apply, flat; from graduation each leg is a curve on market cap from the launch's fee curve (`launchFeeCurve(id)`, copied
+  apply, flat; from graduation each leg is a curve on the price from the launch's fee curve (`launchFeeCurve(id)`, copied
   from its preset row at create), with `launchBook.feePpm` the curve's end rate. A launch keeps the row it was created with.
 - From graduation a buy on its way up also carries the Marketcap Milestones (Team, Platform, `$FLOOR`, Holder): inside
   the price, already in the amount out, and not fees. Bonding buys and sells never carry them.
@@ -74,7 +74,7 @@ At one block, read:
 - `launchBook(id)`: the book: `√P`, the floor `F` (`f`, its tokens and the Cushion money parked at `f`), the Cushion's
   segments (money, tokens, edges, the floor's share in each; segments `0 … nC` are C, the rest K), the highest price
   issuance reached, the price ranges (each with its money in place), `graduated` and the legs' end rates (`feePpm`);
-- `launchFeeCurve(id)`: the launch's fee curves on market cap, as copied at create;
+- `launchFeeCurve(id)`: the launch's fee curves on price, as copied at create;
 - `circulatingOf(id) → (sCirc, sBelow, dead)` and `bidMoney(id)` (F + C + K); `launchMilestones(id)`: its Marketcap
   Milestones; `teamSlotOf(id)`: the Team Slot per place;
 - `pairIdOf(id)`: the id partners list the launch under, `keccak256(abi.encode(FloorAmm, id))`.

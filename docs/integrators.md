@@ -75,7 +75,7 @@ working page with the finished result: [examples/floor-line.html](../examples/fl
 ## Data, listing and indexing
 
 - Events: one trade event per buy or sell (the Team Buy included), one create event per launch, one `Graduated` event once. A trade that pays referrers adds one `RefSlices` event with the three tiers of each side. `OgUserSet` and `OgUserRevoked` (Solana: `OgSynced`) mark a referrer's OG window. On EVM, the launch token also reports each move to the contract, which emits `HolderMoved` (both wallets and their balances after the move) beside the token's own `Transfer`. Nobody adds or removes liquidity, so there are no join or exit events.
-- Price: the price each trade leaves on the book. Market cap is the price the next buy pays times the live supply.
+- Price: the price each trade leaves on the book. Market cap is the price the next buy pays times the circulating supply: the live supply less every token the program holds (tokens for sale and those it bought back) and dead tokens, never the total supply. FDV is the price times the total supply.
 - Volume: the quote side of every buy and sell, before fees.
 - Liquidity: the money the program holds to buy back, `F + C + K` (`bid_money` on Solana, `bidMoney` on EVM), plus Bonding's money before graduation. The `/api/dex` adapter serves this sum.
 - Supply: burns are real. Total supply is the live supply.

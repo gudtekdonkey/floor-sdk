@@ -215,8 +215,8 @@ Before graduation, show `FLOOR —` (or leave the stat out) and, if you like, `B
 with the quote token's own USD price: a floor in a falling quote token falls in dollars though it has not fallen in the
 quote. Chart in quote units where you can; where you cannot, say which units the chart uses.
 
-**Read it, do not derive it.** Do not compute the floor from the money in the program and a supply you hold. The supply
-the program uses is the live supply, and burns change it. Take `floorPriceQuote`, `sqrtF` or `floorPriceNative` as the
+**Read it, do not derive it.** Do not compute the floor from the money in the program and a supply you hold. The program
+divides its money by a count of tokens that every trade and burn changes. Take `floorPriceQuote`, `sqrtF` or `floorPriceNative` as the
 program reports it.
 
 **The gap.** Once the price is past the end of the launch's sales curve (the Stack), and in the open-ended stretch after it

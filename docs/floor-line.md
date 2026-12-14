@@ -132,9 +132,14 @@ in quote terms. It starts at graduation; before that there is no point to draw.
 **The axis.** The same y axis and the same time axis as the price. Do not let the floor line widen the price scale on its
 own: if the floor is far below the visible candles, pin a small `FLOOR` tag to the bottom edge of the chart instead.
 
-**Market-cap mode.** If your chart can show market cap instead of price, multiply the floor by the same supply you
-multiply the price by, so the line stays in the same place under the candles. Keep the label `FLOOR`. Do not call that
-number a market cap of its own.
+**Market-cap mode.** Market cap is the price times the circulating supply (the live supply less every token the
+program holds, and dead tokens), and the circulating supply moves with trades. If your chart can show market cap instead
+of price, scale each candle by its own circulating supply (the indexer's candle serves it as `circulating`, with
+`marketCapHigh` and `marketCapLow`), never by one figure for the whole series. Multiply that candle's floor by the same
+circulating supply, so the line stays in the same place under the candles. Keep the label `FLOOR`. In this mode the line
+can step down: a sell into the program takes tokens out of circulation while the floor holds. The indexer serves the
+current figure as `floorMarketCap` (the Partner API's summary as `floorMarketCapQuote`): the floor times the circulating
+supply, never above the market cap, and not a lower bound for it.
 
 ### Lightweight Charts (v5)
 
@@ -210,8 +215,8 @@ Before graduation, show `FLOOR —` (or leave the stat out) and, if you like, `B
 with the quote token's own USD price: a floor in a falling quote token falls in dollars though it has not fallen in the
 quote. Chart in quote units where you can; where you cannot, say which units the chart uses.
 
-**Read it, do not derive it.** Do not compute the floor from the money in the program and a supply you hold. The supply
-the program uses is the live supply, and burns change it. Take `floorPriceQuote`, `sqrtF` or `floorPriceNative` as the
+**Read it, do not derive it.** Do not compute the floor from the money in the program and a supply you hold. The program
+divides its money by a count of tokens that every trade and burn changes. Take `floorPriceQuote`, `sqrtF` or `floorPriceNative` as the
 program reports it.
 
 **The gap.** Once the price is past the end of the launch's sales curve (the Stack), and in the open-ended stretch after it
@@ -234,7 +239,7 @@ not a promise about the market price, and the market price can sit far above it.
 - [ ] The FLOOR line is on the chart: `#FF6A1A`, 2 px, a step line, labelled `FLOOR`, under the price.
 - [ ] Nothing is drawn before graduation; `null` is never drawn as 0.
 - [ ] The line keeps its history and keeps going after graduation.
-- [ ] Market-cap mode scales the floor by the same supply as the price, or hides it.
+- [ ] Market-cap mode scales each candle and its floor by that candle's circulating supply, or hides the floor.
 - [ ] Optional: the Max Loss, a list column, a wallet row, an alert.
 
 Shipped it, or stuck? Tell us at contact@floor.supply. We will check it with you and point FLOOR holders to your page.
