@@ -63,7 +63,7 @@ fn trait_basics() {
     assert!(!a.has_dynamic_accounts() && !a.requires_update_for_reserve_mints() && !a.supports_exact_out() && !a.unidirectional());
     assert_eq!(a.get_accounts_len(), SWAP_METAS_V2 + REF_VOLUME_BOOK_METAS);
     assert_eq!(SWAP_METAS_V2, 25);
-    assert_eq!(a.get_accounts_len(), 26, "the program's 25 + the launch's RefVolumeBook (Q-V1 Option Y)");
+    assert_eq!(a.get_accounts_len(), 26, "the program's 25 + the launch's RefVolumeBook");
     assert!(a.underlying_liquidities().is_none());
     assert!(a.is_active());
     assert_eq!(

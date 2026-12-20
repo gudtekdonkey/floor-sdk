@@ -1,8 +1,8 @@
 
 
 import type { MathErrorCode } from "../../math/index.ts";
-import { CLAIM_BITS, CLAIM_RESERVED, CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_RESERVED_HOLDER, CLAIM_EXTRA, CLAIM_TEAM_BUY, CLAIM_SHARE_BOUGHT } from "../../generated/index.ts";
-export { FLOOR_AMM_ABI, FLOOR_AMM_UNFROZEN_EVENTS, FLOOR_TOKEN_ABI, FLOOR_ZAP_ABI } from "./abi.gen.ts";
+import { CLAIM_BITS, CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_RESERVED_HOLDER, CLAIM_EXTRA, CLAIM_TEAM_BUY, CLAIM_SHARE_BOUGHT } from "../../generated/index.ts";
+export { FLOOR_AMM_ABI, FLOOR_AMM_UNFROZEN_ERRORS, FLOOR_AMM_UNFROZEN_EVENTS, FLOOR_AMM_UNFROZEN_FUNCTIONS, FLOOR_TOKEN_ABI, FLOOR_ZAP_ABI } from "./abi.gen.ts";
 
 export { CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_RESERVED_HOLDER, CLAIM_EXTRA, CLAIM_TEAM_BUY, CLAIM_SHARE_BOUGHT };
 
@@ -42,4 +42,4 @@ export { SWEPT_BURN, SWEPT_DUST, SWEPT_EXIT } from "../../solana/floor/events.ts
 
 export const MATH_ERROR_CODES: readonly MathErrorCode[] = ["VaultShareOutOfRange", "Zero", "Overflow", "NotDue", "NothingToDo",
   "BookEmpty", "StepBudget", "SqrtRange", "RowTooManyRanges", "RowBands", "RowShares", "RowNotFeasible", "TeamBuyOverShare", "LotsFull", "IndexGuard", "NothingToSettle", "SlippageExceeded",
-  "QuoteRowCannotOpen", "RangeCover", "RowLength", "RowVersion", "RowEdges", "RowTail", "RowBounds", "RowFees", "RowTeam", "RowFlags", "RowMsClass", "RowNonCanonical"];
+  "QuoteRowCannotOpen", "RangeCover", "RowLength", "RowVersion", "RowEdges", "RowTail", "RowBounds", "RowFees", "RowTeam", "RowFlags", "RowMsClass", "RowNonCanonical", "NothingToRelease", "ReleaseTooEarly", "ReleaseTooLate"];

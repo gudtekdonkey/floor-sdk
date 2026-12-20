@@ -27,3 +27,8 @@ export function evmFunction(name: string, source?: string): EvmFunctionSelectorR
 }
 
 export const evmSignature = (name: string, source?: string): string => evmFunction(name, source).signature;
+
+export function printedSignature(sig: string): string {
+  if (!EVM_FUNCTION_SELECTORS.some((r) => r.signature === sig)) throw new Error(`no printed EVM function ${sig}`);
+  return sig;
+}

@@ -10,7 +10,7 @@ export interface RegistryPrice {
 export class StaleRegistryPriceError extends Error {
   readonly ageS: bigint;
   constructor(ageS: bigint) {
-    super(`the quote's registry price is ${ageS} s old; a create takes one at most ${REGISTRY_PRICE_MAX_AGE_S} s (24 h) old`);
+    super(`the quote's registry price is ${ageS} s old; the oldest taken is ${REGISTRY_PRICE_MAX_AGE_S} s (24 h)`);
     this.name = "RegistryPriceStale";
     this.ageS = ageS;
   }

@@ -26,3 +26,7 @@ pub fn trader_ref_pda(wallet: &Pubkey, quote_mint: &Pubkey) -> Pubkey {
 pub fn trader_link_pda(wallet: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[b"trader_link", wallet.as_ref()], &PROGRAM_ID).0
 }
+
+pub fn ref_volume_book_pda(launch: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"ref_volume_book", launch.as_ref()], &PROGRAM_ID).0
+}

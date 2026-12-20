@@ -10,10 +10,19 @@ pub const TRADER_REF_BPS: [u16; 3] = [2_400, 420, 180];
 pub const CREATOR_REF_BPS: [u16; 3] = [800, 140, 60];
 pub const TRADER_REF_OG_BPS: [u16; 3] = [4_000, 700, 300];
 pub const CREATOR_REF_OG_BPS: [u16; 3] = [2_400, 420, 180];
+pub const TRADER_HOLDER_REF_BPS: [u16; 3] = [800, 140, 60];
+pub const TRADER_HOLDER_REF_OG_BPS: [u16; 3] = [2_400, 420, 180];
 pub const OG_WINDOW_SECS: u64 = 15_811_200;
 pub const OG_MAX: u16 = 100;
 
 pub const CREATOR_BUY_LOCK_SECS: u64 = 86_400;
+
+pub const TEAM_BUY_LOCK_LEVEL_TOP: u32 = 10;
+
+pub const fn team_buy_lock_secs(level: u32) -> u64 {
+    let l = if level < 1 { 1 } else if level > TEAM_BUY_LOCK_LEVEL_TOP { TEAM_BUY_LOCK_LEVEL_TOP } else { level };
+    (CREATOR_BUY_LOCK_SECS * (TEAM_BUY_LOCK_LEVEL_TOP - l) as u64).div_ceil((TEAM_BUY_LOCK_LEVEL_TOP - 1) as u64)
+}
 
 pub const PRESET_WAGMI: u8 = 1;
 pub const PRESET_MOONSHOT: u8 = 3;
@@ -29,6 +38,29 @@ fn part(leg: u128, bps: u16) -> Result<u128, MathError> {
         return Ok(0);
     }
     U256::mul_u128(leg, bps as u128).div_rem_u128(BPS as u128).0.to_u128().ok_or(MathError::Overflow)
+}
+
+pub fn floor_slices(fee: u128, present: [bool; 3], bps: [u16; 3]) -> Result<([u128; 3], u128), MathError> {
+    let mut out = [0u128; 3];
+    let (mut sum, mut first) = (0u64, usize::MAX);
+    for i in 0..3 {
+        if !present[i] || bps[i] == 0 {
+            continue;
+        }
+        out[i] = part(fee, bps[i])?;
+        sum += bps[i] as u64;
+        first = first.min(i);
+    }
+    if sum == 0 {
+        return Ok(([0; 3], fee));
+    }
+    if sum > BPS {
+        return slices(fee, present, bps);
+    }
+    let floor = if sum == BPS { 0 } else { part(fee, (BPS - sum) as u16)? };
+    let dust = fee - floor - out.iter().sum::<u128>();
+    out[first] += dust;
+    Ok((out, floor))
 }
 
 pub fn slices(fee: u128, present: [bool; 3], bps: [u16; 3]) -> Result<([u128; 3], u128), MathError> {
@@ -74,7 +106,7 @@ pub fn platform_legs(platform: u128, trader_present: [bool; 3]) -> Result<([u128
 }
 
 pub fn platform_legs_og(platform: u128, trader_present: [bool; 3], og: [bool; 3]) -> Result<([u128; 3], u128), MathError> {
-    slices(platform, trader_present, tier_bps(TRADER_REF_BPS, TRADER_REF_OG_BPS, og))
+    floor_slices(platform, trader_present, tier_bps(TRADER_REF_BPS, TRADER_REF_OG_BPS, og))
 }
 
 pub fn creator_legs(creator: u128, creator_present: [bool; 3]) -> Result<([u128; 3], u128), MathError> {
@@ -83,6 +115,10 @@ pub fn creator_legs(creator: u128, creator_present: [bool; 3]) -> Result<([u128;
 
 pub fn creator_legs_og(creator: u128, creator_present: [bool; 3], og: [bool; 3]) -> Result<([u128; 3], u128), MathError> {
     slices(creator, creator_present, tier_bps(CREATOR_REF_BPS, CREATOR_REF_OG_BPS, og))
+}
+
+pub fn holder_legs_og(holder: u128, trader_present: [bool; 3], og: [bool; 3]) -> Result<([u128; 3], u128), MathError> {
+    slices(holder, trader_present, tier_bps(TRADER_HOLDER_REF_BPS, TRADER_HOLDER_REF_OG_BPS, og))
 }
 
 pub fn weights(paid: &[u128; MAX_MEMBERS], bought: u128) -> Result<[u32; MAX_MEMBERS], MathError> {

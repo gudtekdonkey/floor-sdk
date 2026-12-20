@@ -12,7 +12,8 @@ struct Scal {
     ck_floor_tokens: u64,
     k_at_f: u128,
     k_floor_tokens: u64,
-    graduated: bool,
+    k_kept: u32,
+    accumulating: bool,
 }
 
 impl Scal {
@@ -27,7 +28,8 @@ impl Scal {
             ck_floor_tokens: b.ck_floor_tokens,
             k_at_f: b.k_at_f,
             k_floor_tokens: b.k_floor_tokens,
-            graduated: b.graduated,
+            k_kept: b.k_kept,
+            accumulating: b.accumulating,
         }
     }
     #[inline(always)]
@@ -41,7 +43,8 @@ impl Scal {
         b.ck_floor_tokens = self.ck_floor_tokens;
         b.k_at_f = self.k_at_f;
         b.k_floor_tokens = self.k_floor_tokens;
-        b.graduated = self.graduated;
+        b.k_kept = self.k_kept;
+        b.accumulating = self.accumulating;
     }
 }
 
@@ -320,10 +323,10 @@ impl Book {
                 self.band_f_claim[j] = add(self.band_f_claim[j], d_f)?;
                 self.band_money[j] -= q;
                 self.band_tokens[j] += dx;
-                if j < self.n_c as usize {
-                    w.from_c += q;
-                } else {
+                if self.is_k(j) {
                     w.from_k += q;
+                } else {
+                    w.from_c += q;
                 }
                 self.sqrt_p = p2;
                 rem -= dx;
@@ -334,7 +337,7 @@ impl Book {
                     self.floor = add(self.floor, self.band_money[j])?;
                     let rest = self.band_money[j] - self.band_f[j];
                     self.ck_at_f = add(self.ck_at_f, rest)?;
-                    if self.k_seg() == Some(j) {
+                    if self.kpot && self.is_k(j) {
                         self.k_at_f = add(self.k_at_f, rest)?;
                     }
                     self.band_money[j] = 0;
@@ -363,6 +366,7 @@ impl Book {
 #[derive(Clone, Debug)]
 pub struct WalkCheckpoints {
     book: Box<Book>,
+    id: u64,
     pre: [u32; FEE_LEGS],
     up: Trail<WalkUp>,
     down: Trail<WalkDown>,
@@ -373,7 +377,14 @@ impl WalkCheckpoints {
         let pre = book.fees_at_memo(book.sqrt_p, &mut memo);
         let up = Self::build_up(book, &mut memo);
         let down = Self::build_down(book, &mut memo);
-        WalkCheckpoints { book: Box::new(*book), pre, up, down }
+        static NEXT_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        WalkCheckpoints { book: Box::new(*book), id, pre, up, down }
+    }
+
+    #[inline(always)]
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     #[inline(always)]

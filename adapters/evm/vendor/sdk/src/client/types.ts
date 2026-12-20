@@ -79,7 +79,7 @@ export interface Quote {
 
   refund: bigint;
 
-  graduates: boolean;
+  accumulates: boolean;
 }
 
 export interface QuoteBuyParams<F extends FloorFamily = FloorFamily> {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use floor_math::v2::book::{self, Book, Range};
 use floor_math::v2::fees::FEE_LEGS;
-use floor_math::v2::preset::{FLAG_FLOOR_MS, FLAG_PLATFORM_MS};
+use floor_math::v2::preset::{FLAG_FLOOR_MS, FLAG_HOLDER_MS, FLAG_PLATFORM_MS};
 use floor_math::v2::split::SplitRow;
 use floor_math::v2::supply::Supply;
 use solana_pubkey::Pubkey;
 
 pub const LAUNCH_V2_DISCRIMINATOR: [u8; 8] = [205, 11, 170, 172, 112, 31, 209, 221];
-pub const LAUNCH_V2_SIZE: usize = 6_016;
+pub const LAUNCH_V2_SIZE: usize = 6_096;
 pub const LAUNCH_V2_ACCOUNT_LEN: usize = 8 + LAUNCH_V2_SIZE;
 pub const VERSION_V2: u8 = 2;
 pub const STATUS_LIVE_V2: u8 = 0;
@@ -70,6 +70,7 @@ pub enum LayoutV2Error {
     Discriminator([u8; 8]),
     Version(u8),
     MoneyWide(&'static str),
+    KKeptWide(u32),
 }
 
 impl core::fmt::Display for LayoutV2Error {
@@ -79,6 +80,7 @@ impl core::fmt::Display for LayoutV2Error {
             LayoutV2Error::Discriminator(d) => write!(f, "LaunchV2: discriminator {d:?} is not sha256(\"account:LaunchV2\")[..8]"),
             LayoutV2Error::Version(v) => write!(f, "LaunchV2: version {v}, want {VERSION_V2}"),
             LayoutV2Error::MoneyWide(n) => write!(f, "LaunchV2: {n} does not fit u64"),
+            LayoutV2Error::KKeptWide(k) => write!(f, "LaunchV2: k_kept {k:#x} does not fit 24 bits"),
         }
     }
 }
@@ -112,7 +114,7 @@ launch_v2! {
     0 version: u8,
     1 bump: u8,
     2 status: u8,
-    3 graduated: u8,
+    3 accumulating: u8,
     4 decimals: u8,
     5 quote_decimals: u8,
     6 preset_id: u8,
@@ -124,9 +126,10 @@ launch_v2! {
     12 n_c: u8,
     13 team_buy_rule: u8,
     14 listed: u8,
-    15 pad_slot_rate: u8,
+    15 recycle: u8,
     16 slot_rate_bps: u16,
-    18 pad_preset_version: [u8; 2],
+    18 team_buy_level: u8,
+    19 pad_preset_version: u8,
     20 preset_version: u32,
     24 id: u64,
     32 created_at: i64,
@@ -201,7 +204,7 @@ launch_v2! {
     5920 volume_buy: u64,
     5928 volume_sell: u64,
     5936 trades: u64,
-    5944 graduated_slot: u64,
+    5944 accumulation_slot: u64,
     5952 creator_locked: u64,
     5960 backing_credited: u64,
     5968 incinerated: u64,
@@ -209,8 +212,19 @@ launch_v2! {
     5984 k_at_f: u64,
     5992 k_floor_tokens: u64,
     6000 kpot: u8,
-    6001 pad_og: [u8; 3],
+    6001 k_kept: [u8; 3],
     6004 creator_ref_og_until: [u32; 3],
+    6016 sqrt_ath_accelerate: u128,
+    6032 otc_lot: u64,
+    6040 otc_locked: u64,
+    6048 released_at: i64,
+    6056 lot_drawn: u64,
+    6064 lot_filled: u64,
+    6072 lot_lent: u64,
+    6080 allow_used: u64,
+    6088 allow_cut_ppm: u32,
+    6092 allow_level: u16,
+    6094 holder_ms_bps: u16,
 }
 
 impl Default for LaunchV2Account {
@@ -253,6 +267,7 @@ impl LaunchV2Account {
         r.wc_bps = self.wc_bps;
         r.platform_ms_bps = if self.flags & FLAG_PLATFORM_MS != 0 { self.platform_ms_bps } else { 0 };
         r.floor_ms_bps = if self.flags & FLAG_FLOOR_MS != 0 { self.floor_ms_bps } else { 0 };
+        r.holder_ms_bps = if self.flags & FLAG_HOLDER_MS != 0 { self.holder_ms_bps } else { 0 };
         r
     }
 
@@ -301,12 +316,13 @@ impl LaunchV2Account {
         b.ck_floor_tokens = self.ck_floor_tokens;
         b.k_at_f = self.k_at_f as u128;
         b.k_floor_tokens = self.k_floor_tokens;
+        b.k_kept = u32::from_le_bytes([self.k_kept[0], self.k_kept[1], self.k_kept[2], 0]);
         b.kpot = self.kpot != 0;
         b.fee_ppm = self.fee_ppm;
         b.fee_start_ppm = self.fee_start_ppm;
         b.sqrt_fee_a = self.sqrt_fee_a;
         b.sqrt_fee_b = self.sqrt_fee_b;
-        b.graduated = self.graduated != 0;
+        b.accumulating = self.accumulating != 0;
         b.own_fees = self.own_fees != 0;
         b.n_ranges = self.n_ranges;
         b
@@ -354,12 +370,16 @@ impl LaunchV2Account {
         self.ck_floor_tokens = b.ck_floor_tokens;
         self.k_at_f = k_at_f;
         self.k_floor_tokens = b.k_floor_tokens;
+        if b.k_kept >> 24 != 0 {
+            return Err(LayoutV2Error::KKeptWide(b.k_kept));
+        }
+        self.k_kept.copy_from_slice(&b.k_kept.to_le_bytes()[..3]);
         self.kpot = b.kpot as u8;
         self.fee_ppm = b.fee_ppm;
         self.fee_start_ppm = b.fee_start_ppm;
         self.sqrt_fee_a = b.sqrt_fee_a;
         self.sqrt_fee_b = b.sqrt_fee_b;
-        self.graduated = b.graduated as u8;
+        self.accumulating = b.accumulating as u8;
         self.own_fees = b.own_fees as u8;
         self.n_ranges = b.n_ranges;
         Ok(())

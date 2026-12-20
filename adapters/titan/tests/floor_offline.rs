@@ -73,8 +73,16 @@ async fn quotable_directions() {
     for s in fixture::states() {
         let (v, _) = fixture::venue(&s).await;
         let d = v.directions_num();
-        assert!(d.contains(&(1, 0)), "{}: the buy is quotable", s.name);
-        assert_eq!(d.contains(&(0, 1)), !s.name.ends_with("/open"), "{}: the sell is quotable once a buy funds the bid", s.name);
+        if s.name == "P3/USDC/window-half" {
+            assert!(!d.contains(&(1, 0)), "{}: no buy size clears the rounding floor", s.name);
+            let e = v.bounds(1, 0).expect_err("bounds refuse a cap under min_size");
+            println!("{}: {e:?}", s.name);
+            assert!(format!("{e:?}").contains("no size clears the rounding floor"), "{}: refused for the rounding floor", s.name);
+        } else {
+            assert!(d.contains(&(1, 0)), "{}: the buy is quotable", s.name);
+        }
+        let sell_expected = !s.name.ends_with("/open") && s.name != "P3/USDC/window-half";
+        assert_eq!(d.contains(&(0, 1)), sell_expected, "{}: the sell is quotable once a buy funds the bid", s.name);
     }
 }
 
@@ -243,4 +251,78 @@ async fn amounts_equal_the_shared_quote() {
     .await;
     println!("{n} quotes equal the shared quote ({drained} sells that take the last bid not routed, {dusty} buys refunding rounding, at most {worst_dust:e} of the input)");
     assert!(worst_dust < 1e-5, "a whole fill refunds under the template's REL_TOL (1e-5) of its input");
+}
+
+#[tokio::test]
+async fn chad_reaches_stack_nine_and_quotes_there() {
+    let all: Vec<_> = fixture::states().into_iter().filter(|s| s.name.ends_with("/stack9")).collect();
+    assert_eq!(all.len(), 2, "P8 stack9 on USDC and SOL");
+    for s in all {
+        assert_eq!(s.preset, 8);
+        assert!(fixture::reached_last_stack(&s.l), "{}", s.name);
+        let (v, _) = fixture::venue(&s).await;
+        assert!(v.directions_num().contains(&(0, 1)) && v.directions_num().contains(&(1, 0)), "{}", s.name);
+    }
+}
+
+#[tokio::test]
+async fn update_state_rewarms_after_a_release() {
+    use floor_math::v2::release::release_stack;
+    use titan_integration_template::trading_venue::{FromAccount, TradingVenue};
+    let (mut released_states, mut compared) = (0, 0);
+    for s in fixture::states() {
+        let mut l = fixture::launch_account(&s);
+        let mut book = l.book();
+        let Ok(rel) = release_stack(&mut book) else { continue };
+        released_states += 1;
+        let quote_acc = fixture::mint_account(titan_integration_template::your_venue::to_titan(&floor_amm_solana::keys::TOKEN_PROGRAM_ID), 1 << 60, s.quote.decimals);
+        let (key, mut cache) = fixture::cache_for(&l, quote_acc);
+        let mut v = FloorVenue::from_account(&key, &cache.0[&key]).unwrap();
+        v.update_state(&cache).await.unwrap();
+        let Some((i, o)) = v.directions_num().into_iter().find(|&(i, _)| i == 1) else { continue };
+        let (im, om) = (v.get_token(i as usize).unwrap().pubkey, v.get_token(o as usize).unwrap().pubkey);
+        let (lb, ub) = v.bounds(i, o).unwrap();
+        let amount = lb + (ub - lb) / 3;
+        let before = v.quote(exact_in(im, om, amount)).unwrap();
+        l.set_book(&book).unwrap();
+        l.supply -= rel.burned;
+        let base = titan_integration_template::your_venue::to_titan(&l.base_mint);
+        let program = titan_integration_template::your_venue::to_titan(&floor_amm_solana::keys::TOKEN_2022_PROGRAM_ID);
+        let mut acc = cache.0[&key].clone();
+        acc.data = l.encode();
+        cache.0.insert(key, acc);
+        cache.0.insert(base, fixture::mint_account(program, l.supply, 6));
+        v.update_state(&cache).await.unwrap();
+        let mut fresh = FloorVenue::from_account(&key, &cache.0[&key]).unwrap();
+        fresh.update_state(&cache).await.unwrap();
+        assert!(v.initialized() && fresh.initialized(), "{}", s.name);
+        assert_eq!(v.directions_num(), fresh.directions_num(), "{}: the directions are re-derived", s.name);
+        let Ok(bounds) = v.bounds(i, o) else { continue };
+        assert_eq!(Some(bounds), fresh.bounds(i, o).ok(), "{}: the bounds are re-derived", s.name);
+        let (a, b) = (v.quote(exact_in(im, om, amount)).unwrap(), fresh.quote(exact_in(im, om, amount)).unwrap());
+        assert_eq!((a.amount, a.expected_output, a.not_enough_liquidity), (b.amount, b.expected_output, b.not_enough_liquidity), "{}: the updated venue quotes like a fresh one", s.name);
+        assert_ne!((a.amount, a.expected_output), (before.amount, before.expected_output), "{}: the release changed the quote (the Tail's rates)", s.name);
+        compared += 1;
+    }
+    assert!(released_states > 0 && compared > 0, "a fixture state that can be released and quoted ({released_states} released, {compared} compared)");
+}
+
+#[tokio::test]
+async fn moonshot_accumulating_buys_at_the_open_fill_whole() {
+    let s = fixture::states().into_iter().find(|s| s.name == "P3/USDC/open").expect("P3/USDC/open");
+    let (v, l) = fixture::venue(&s).await;
+    let qs = QuoteState::new(&l, QuoteMint::default());
+    let (quote, base) = (v.get_token(1).unwrap().pubkey, v.get_token(0).unwrap().pubkey);
+    for usd in [250u64, 1_000, 2_500, 5_000] {
+        let x = usd * 1_000_000;
+        let t = v.quote(exact_in(quote, base, x)).unwrap();
+        assert!(!t.not_enough_liquidity && t.expected_output > 0, "P3 open: a ${usd} buy is a whole fill to the venue");
+        let sim = qs.simulate_buy(x).unwrap();
+        let dust = (x - t.amount) as u128;
+        assert_eq!(dust, sim.refund, "P3 open: the ${usd} buy refunds floor-math's own refund");
+        assert!(dust > 0 && dust <= 64, "P3 open: the ${usd} buy refunds the fee re-fill's rounding only ({dust} units)");
+        let cap = floor_math::v2::book::SOL_BUY_WALK_STEPS;
+        assert!(sim.accumulating_now && !sim.budget_hit && sim.steps <= cap, "P3 open: ${usd} accumulates inside the {cap} pieces ({} steps)", sim.steps);
+        assert!(qs.quote(true, x, 0).unwrap().not_enough_liquidity, "P3 open: the shared quote flags the ${usd} dust refund");
+    }
 }

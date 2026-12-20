@@ -33,7 +33,7 @@ export type LifiQuote = {
 
     gasLimit: string;
 
-    graduates: boolean;
+    accumulates: boolean;
 
     mathAmount: string;
     mathAgrees: boolean;
@@ -106,7 +106,7 @@ export async function lifiQuoteV2(ctx: LifiContext, req: LifiQuoteRequest): Prom
       toAmountMin: minOut.toString(),
       approvalAddress: tx.approve,
       gasLimit: String(gasFor(isBuy ? "buy" : "sell", steps)),
-      graduates: isBuy && !book.graduated && graduatesNow(book, amount, curve),
+      accumulates: isBuy && !book.accumulating && accumulatesNow(book, amount, curve),
       mathAmount: math.toString(),
       mathAgrees: math === out,
     },
@@ -122,9 +122,9 @@ function sellUnfilled(b: Parameters<typeof bookOf>[0], amount: bigint, curve: Fe
   }
 }
 
-function graduatesNow(b: Parameters<typeof bookOf>[0], amount: bigint, curve: FeeCurve): boolean {
+function accumulatesNow(b: Parameters<typeof bookOf>[0], amount: bigint, curve: FeeCurve): boolean {
   try {
-    return quoteBookBuy(bookOf(b, curve), amount).graduatedNow;
+    return quoteBookBuy(bookOf(b, curve), amount).accumulatingNow;
   } catch {
     return false;
   }

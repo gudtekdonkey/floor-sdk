@@ -151,14 +151,14 @@ fn a_launch_token_quote_sends_its_six_and_the_ref_position() {
     hook[32..].copy_from_slice(FLOOR_HOOK_ID.as_ref());
     let a = amm_with_quote(&l, mint_with(EXT_TRANSFER_HOOK, &hook), 0);
     assert!(a.quote_mint().hooked);
-    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2_QUOTE_HOOKED + 1, "+ the launch's RefVolumeBook (Q-V1 Option Y)");
+    assert_eq!(a.get_accounts_len(), SWAP_METAS_V2_QUOTE_HOOKED + 1, "+ the launch's RefVolumeBook");
     assert_eq!(SWAP_METAS_V2_QUOTE_HOOKED, 32);
     let (jup, auth) = (Pubkey::new_unique(), Pubkey::new_unique());
     let launch = a.key();
     for is_buy in [true, false] {
         let m = a.get_swap_and_account_metas(&swap(&jup, is_buy, auth)).unwrap().account_metas;
         assert_eq!(m.len(), 33);
-        assert_eq!(m[32].pubkey, keys::ref_volume_book_pda(&launch), "the book LAST (Q-V1 Option Y)");
+        assert_eq!(m[32].pubkey, keys::ref_volume_book_pda(&launch), "the book LAST");
         assert_eq!(m[SWAP_METAS..SWAP_METAS_V2], trade_hook_metas(&BASE_MINT, is_buy, &auth)[..], "rem[5..=10]: the base's six");
         let (src, dst) = if is_buy { (auth, launch) } else { (launch, auth) };
         assert_eq!(m[SWAP_METAS_V2..SWAP_METAS_V2 + 6], hook_metas(&QUOTE_MINT, &src, &dst)[..], "rem[11..=16]: the quote's six");

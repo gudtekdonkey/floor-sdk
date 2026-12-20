@@ -20,14 +20,17 @@ const MC = "0x1111111111111111111111111111111111111111";
 const USER = "0x00000000000000000000000000000000000000cc";
 const sel = (s: string): string => bytesToHex(functionSelector(s));
 const meta = (listed = true) => ({ id: 3n, token: TOKEN, quote: USDC, createdBlock: 1, listed });
-const quoteBuyWords = (o: bigint, refund: bigint): string => bytesToHex(encodeAbi(["(uint256,uint256,uint256,uint256,bool,bool,bool)"], [[o, 0n, refund, 0n, false, false, false]]));
-const mkCtx = (refund = 0n, listed = true) => {
+
+const quoteBuyWords = (o: bigint, refund: bigint, hit = false): string => bytesToHex(encodeAbi(["(uint256,uint256,uint256,uint256,bool,bool,bool)"], [[o, 0n, refund, 0n, false, false, hit]]));
+
+const mkCtx = (refund: bigint | ((amount: bigint) => [bigint, boolean]) = 0n, listed = true) => {
   const amounts: bigint[] = [];
   const call = async (_to: string, cd: string): Promise<string> => {
     if (cd.slice(0, 10) === sel(FN_V2.quoteBuy)) {
       const a = BigInt("0x" + cd.slice(10 + 64, 10 + 128));
       amounts.push(a);
-      return quoteBuyWords(a * 1000n, refund);
+      const [rf, hit] = typeof refund === "function" ? refund(a) : [refund, false];
+      return quoteBuyWords(a * 1000n, rf, hit);
     }
     if (cd.slice(0, 10) === sel(FN.quoteEntry)) return bytesToHex(encodeAbi(OUT.quoteEntry, [[false, false, 18n, 0n, 0n, 0n, 0n]]));
     throw new Error("unexpected " + cd.slice(0, 10));
@@ -66,7 +69,7 @@ const viewOf = (b: Book): LaunchBook => ({
   ranges: b.ranges.slice(0, b.nRanges).map((r) => ({ sqrtA: r.sqrtA, sqrtB: r.sqrtB, tokens: r.tokens, askLeft: r.askLeft, back: r.back, place: r.place, thetaBps: r.thetaBps, psiBps: r.psiBps, kind: r.kind, class_: r.class })),
   sqrtLMax: b.sqrtLMax, floorTokens: b.floorTokens, bandTokens: [...b.bandTokens], bandEdge: [...b.bandEdge],
   nBands: b.nBands, nC: b.nC, bandF: [...b.bandF], bandFClaim: [...b.bandFClaim], ckAtF: b.ckAtF, ckFloorTokens: b.ckFloorTokens, kpot: b.kpot, kAtF: b.kAtF, kFloorTokens: b.kFloorTokens,
-  graduated: b.graduated, feePpm: [...b.feePpm],
+  accumulating: b.accumulating, feePpm: [...b.feePpm],
 });
 const words = (v: LaunchBook): AbiValue[] => {
   const ranges: AbiValue[] = [];
@@ -75,7 +78,7 @@ const words = (v: LaunchBook): AbiValue[] => {
     ranges.push(r ? [r.sqrtA, r.sqrtB, r.tokens, r.askLeft, r.back, r.place, BigInt(r.thetaBps), BigInt(r.psiBps), BigInt(r.kind), BigInt(r.class_)] : Array(10).fill(0n));
   }
   return [[v.sqrtP, v.sqrtF, v.f, v.bandMoney, BigInt(v.nRanges), ranges, v.sqrtLMax, v.floorTokens, v.bandTokens, v.bandEdge,
-    BigInt(v.nBands), BigInt(v.nC), v.bandF, v.bandFClaim, v.ckAtF, v.ckFloorTokens, v.graduated, v.feePpm.map(BigInt), v.kAtF, v.kFloorTokens, v.kpot]];
+    BigInt(v.nBands), BigInt(v.nC), v.bandF, v.bandFClaim, v.ckAtF, v.ckFloorTokens, v.accumulating, v.feePpm.map(BigInt), v.kAtF, v.kFloorTokens, v.kpot, BigInt(v.kKept ?? 0)]];
 };
 
 test("sell: whole fill gives a preHook with the slippage minimum; a hand-back is refused", async () => {
@@ -105,4 +108,29 @@ test("buy: a dust refund (≤ 1 ppm of the input) rides, a larger one is refused
   const p = await planSquidBuy(mkCtx(1n).ctx, r1);
   assert.equal(p.launchId, "3");
   await assert.rejects(planSquidBuy(mkCtx(2n).ctx, r1), /WOULD_REFUND/);
+});
+
+test("buy: pass 2 holds the same refund rule; a refund is dust only with no step budget hit", async () => {
+  const low = buyLessIn(req.quoteAmountMin, 300);
+
+  await assert.rejects(planSquidBuy(mkCtx((a) => [a === low ? 5n : 0n, false]).ctx, req), /WOULD_REFUND.*does not fill whole/);
+
+  const r1 = { ...req, quoteAmountMin: req.quoteAmount, slippageBps: 0 };
+  assert.equal((await planSquidBuy(mkCtx(() => [1n, false]).ctx, r1)).launchId, "3");
+  await assert.rejects(planSquidBuy(mkCtx(() => [1n, true]).ctx, r1), /WOULD_REFUND/);
+});
+
+test("buy, native coin: the hook calls the newer FloorRouter build, passes both refunds on; the earlier build is refused", async () => {
+  const { squidRouterFor } = await import("../vendor/sdk/src/evm/squid.ts");
+  const { FLOOR_ROUTER_ADDRESSES } = await import("../vendor/sdk/src/evm/chains.ts");
+  const router = squidRouterFor(8453, "uniswap-ur")!;
+  assert.ok(router);
+  const { ctx } = mkCtx();
+  const p = await planSquidBuy(ctx, { ...req, native: { router, swapData: "0x01", minQuoteIn: 1n } });
+  assert.equal(p.hook.calls.length, 3);
+  assert.equal(p.hook.calls[0].target.toLowerCase(), router.toLowerCase());
+  assert.equal(p.hook.calls[1].target.toLowerCase(), USER);
+  assert.equal(p.hook.calls[2].target.toLowerCase(), USDC);
+  const earlier = FLOOR_ROUTER_ADDRESSES.base.find((r) => !r.forCaller && r.slot === "uniswap-ur")!.address;
+  await assert.rejects(planSquidBuy(mkCtx().ctx, { ...req, native: { router: earlier, swapData: "0x01", minQuoteIn: 1n } }), /earlier router build/);
 });

@@ -58,7 +58,7 @@ function logsOf(logs: Log[]): GetLogs {
 
 const V = { major: 1, minor: 0, patch: 0 };
 
-test("token list: one entry per listed create log, ids ascending; the schema refusal is skipped", async () => {
+test("token list: one entry per listed create log, ids accelerating; the schema refusal is skipped", async () => {
   const chain = chainOf(3);
   const ls = [...chain.launches.values()].reverse().map((m) => createdLog(AMM, m.id, m.token, m.quote, true));
   const { list, skipped } = await buildTokenListV2({ call: callOf(chain), getLogs: logsOf(ls), floorAmm: AMM, chainId: 8453, fromBlock: 0, timestamp: "2026-10-28T00:00:00Z", version: V });

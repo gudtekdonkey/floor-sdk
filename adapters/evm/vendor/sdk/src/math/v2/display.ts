@@ -6,7 +6,7 @@ import { KIND_BONDING, KIND_TAIL, MAX_WALK_STEPS, bidMoneyOf, feesAt, feesNow, n
 export { bidMoneyOf, placeMoney, vaultV2 };
 import type { Book } from "./book.ts";
 import { LEG_BACKING, LEG_FLOOR, LEG_HOLDER, LEG_PLATFORM, LEG_TEAM } from "./fees.ts";
-import { FRAC, priceX64 } from "./sqrt.ts";
+import { FRAC } from "./sqrt.ts";
 import type { Sqrt } from "./sqrt.ts";
 import { quoteBookBuy, quoteBookSell } from "./trade.ts";
 import type { BookBuy, BookSell } from "./trade.ts";
@@ -14,12 +14,20 @@ import { U64_MAX, U128_MAX, isqrt } from "./wide.ts";
 
 export const nextBuySqrt = (b: Book): Sqrt => nextAskSqrt(b) ?? b.sqrtP;
 
-export const nextBuyPriceX64 = (b: Book): bigint => priceX64(nextBuySqrt(b));
+export const exactPriceX64 = (s: Sqrt): bigint => (s * s) >> BigInt(2 * FRAC - 64);
 
-export function marketCapV2(b: Book, liveSupply: bigint): bigint {
-  if (liveSupply < 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: u64 math units`);
+export const nextBuyPriceX64 = (b: Book): bigint => exactPriceX64(nextBuySqrt(b));
+
+export interface LaunchPrices { p0X64: bigint; priceX64: bigint;  floorX64: bigint | null }
+export function launchPrices(b: { sqrtP: Sqrt; sqrtF: Sqrt; accumulating?: boolean; ranges: readonly { sqrtA: Sqrt }[] }): LaunchPrices {
+
+  return { p0X64: exactPriceX64(b.ranges[0]?.sqrtA ?? 0n), priceX64: exactPriceX64(b.sqrtP), floorX64: b.accumulating === true && b.sqrtF === 0n ? null : exactPriceX64(b.sqrtF) };
+}
+
+export function marketCapV2(b: Book, circulating: bigint): bigint {
+  if (circulating < 0n || circulating > U64_MAX) throw new RangeError(`circulating ${circulating}: u64 math units`);
   const s = nextBuySqrt(b);
-  return (s * s * liveSupply) >> BigInt(2 * FRAC);
+  return (s * s * circulating) >> BigInt(2 * FRAC);
 }
 
 export function dexLiquidityV2(b: Book): bigint {
@@ -35,10 +43,10 @@ export function dexLiquidityOfParts(bidMoney: bigint, place: bigint): bigint {
 
 export function bestBidPriceX64V2(b: Book): bigint | null {
   const s = nextBidSqrt(b);
-  return s === null ? null : priceX64(s);
+  return s === null ? null : exactPriceX64(s);
 }
 
-export const isGraduatedV2 = (b: Book): boolean => b.graduated;
+export const isAccumulatingV2 = (b: Book): boolean => b.accumulating;
 
 export interface FeeRates {
 
@@ -80,12 +88,18 @@ export interface FeesAtMarketCapV2 {
   ppm: number[];
   rates: FeeRates;
 }
-export function feesAtMarketCapV2(b: Book, marketCap: bigint, liveSupply: bigint): FeesAtMarketCapV2 {
-  if (liveSupply <= 0n || liveSupply > U64_MAX) throw new RangeError(`liveSupply ${liveSupply}: 1 ..= u64 math units`);
+export function feesAtMarketCapV2(b: Book, marketCap: bigint, circulating: bigint): FeesAtMarketCapV2 {
+  if (circulating <= 0n || circulating > U64_MAX) throw new RangeError(`circulating ${circulating}: 1 ..= u64 math units`);
   if (marketCap < 0n) throw new RangeError("marketCap < 0");
-  const sqrtP = isqrt((marketCap << BigInt(2 * FRAC)) / liveSupply);
+  const sqrtP = isqrt((marketCap << BigInt(2 * FRAC)) / circulating);
   const ppm = feesAt(b, sqrtP);
   return { sqrtP, ppm, rates: ratesOf(ppm) };
+}
+
+const N_DESIGN = 1_000_000_000_000_000n;
+
+export function feesAtDesignCap(b: Book, designCap: bigint): FeesAtMarketCapV2 {
+  return feesAtMarketCapV2(b, designCap, N_DESIGN);
 }
 
 export type LaunchStageV2 = "window" | "stack" | "tail";
@@ -121,24 +135,27 @@ export function stackViewV2(b: Book): StackViewV2 {
     }
   }
   const kind = range === null ? null : b.ranges[range].kind;
-  const stage: LaunchStageV2 = !b.graduated ? "window" : kind === KIND_TAIL || (t0 !== null && ask !== null && ask >= t0) ? "tail" : "stack";
+  const stage: LaunchStageV2 = !b.accumulating ? "window" : kind === KIND_TAIL || (t0 !== null && ask !== null && ask >= t0) ? "tail" : "stack";
   const sold = total > left ? total - left : 0n;
   return {
-    stage, range, windowLeft: b.graduated || b.nRanges === 0 ? 0n : rangeHeld(b.ranges[0]),
+    stage, range, windowLeft: b.accumulating || b.nRanges === 0 ? 0n : rangeHeld(b.ranges[0]),
     stackTotal: total, stackLeft: left, stackSold: sold, stackSoldBps: total === 0n ? 0 : Number((sold * 10_000n) / total), sqrtT0: t0,
   };
 }
 
 export interface LaunchDisplayV2 {
   nextBuyPriceX64: bigint;
-  marketCap: bigint;
+
+  prices: LaunchPrices;
+
+  marketCap: bigint | null;
   dexLiquidity: bigint;
-  graduated: boolean;
+  accumulating: boolean;
   curve: CurveViewV2;
   stack: StackViewV2;
 }
-export function launchDisplayV2(b: Book, liveSupply: bigint): LaunchDisplayV2 {
-  return { nextBuyPriceX64: nextBuyPriceX64(b), marketCap: marketCapV2(b, liveSupply), dexLiquidity: dexLiquidityV2(b), graduated: b.graduated, curve: curveViewV2(b), stack: stackViewV2(b) };
+export function launchDisplayV2(b: Book, circulating: bigint | null): LaunchDisplayV2 {
+  return { nextBuyPriceX64: nextBuyPriceX64(b), prices: launchPrices(b), marketCap: circulating === null ? null : marketCapV2(b, circulating), dexLiquidity: dexLiquidityV2(b), accumulating: b.accumulating, curve: curveViewV2(b), stack: stackViewV2(b) };
 }
 
 export type ExactOutErrorCode = "Zero" | "Overflow" | "OutOfReach";

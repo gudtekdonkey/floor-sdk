@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn infeasible_rows_are_rejected() {
         let mut r = rows::moonshot();
-        r.stacks.iter_mut().find(|s| s.level == 9_000_000).expect("Moonshot's $9M Stack").milestone *= 3;
+        r.stacks.iter_mut().find(|s| s.level == 4_800_000).expect("Moonshot's $4.8M Stack").milestone *= 3;
         assert!(!check(&r).ok);
         let mut r = rows::moonshot();
         r.theta_bps = 10_000;
@@ -334,14 +334,14 @@ mod tests {
     #[test]
     fn wagmi_genesis_follows_the_overflow_table() {
         let want = [
-            (1e3, 38.584e6, 38.5888e6),
-            (1e4, 38.513e6, 38.5185e6),
-            (1e5, 37.810e6, 37.8145e6),
-            (5e5, 34.681e6, 34.6862e6),
-            (1e6, 30.771e6, 30.7756e6),
-            (1_711_410.0, 25.207e6, 25.2117e6),
-            (5e6, 25.207e6, 25.2117e6),
-            (3e7, 25.207e6, 25.2117e6),
+            (1e3, 43.331e6, 43.3445e6),
+            (1e4, 43.312e6, 43.3256e6),
+            (1e5, 43.122e6, 43.1364e6),
+            (5e5, 42.279e6, 42.2932e6),
+            (1e6, 41.225e6, 41.2395e6),
+            (1_711_410.0, 39.726e6, 39.7394e6),
+            (5e6, 39.726e6, 39.7394e6),
+            (3e7, 39.726e6, 39.7394e6),
         ];
         for (ov, target, ms) in want {
             let r = rows::wagmi_genesis(ov as u128);
@@ -351,7 +351,7 @@ mod tests {
             let a = build(&r).unwrap();
             assert!((a.milestones_total() / ms - 1.0).abs() < 1e-4, "Milestones {ov}: {}", a.milestones_total());
             assert!(a.unused_share > rows::WAGMI_GENESIS_UNUSED_MAX && a.unused_share < 2e-4, "unused {ov}: {}", a.unused_share);
-            assert!((a.tail_start / 179.512863e6 - 1.0).abs() < 1e-6, "the band ends where the Tail starts: {}", a.tail_start);
+            assert!((a.tail_start / 417.658042e6 - 1.0).abs() < 1e-6, "the band ends where the Tail starts: {}", a.tail_start);
             assert!(check(&r).ok, "{ov}");
         }
     }

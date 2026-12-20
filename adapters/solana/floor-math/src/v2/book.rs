@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::fees::{FeeAcc, Lg, FEE_LEGS};
 use super::split::Piece;
+use super::tail_stack::{fill, Overlay, Range as TsRange, Sale, TS_MAX};
 use super::sqrt::{
     flat_money_for_tokens, flat_tokens_for_money, liquidity_for_money, liquidity_for_tokens, money_between,
     sqrt_after_money, sqrt_after_tokens, tokens_between, Sqrt, SQRT_TAIL_END,
@@ -71,10 +72,11 @@ pub struct Book {
     pub fee_start_ppm: [u32; FEE_LEGS],
     pub sqrt_fee_a: Sqrt,
     pub sqrt_fee_b: Sqrt,
-    pub graduated: bool,
+    pub accumulating: bool,
     pub own_fees: bool,
     pub n_ranges: u8,
     pub ranges: [Range; RANGES_MAX],
+    pub fee_discount_bps: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +96,7 @@ pub struct WalkUp {
     pub from_first: u64,
     pub steps: u8,
     pub budget_hit: bool,
-    pub graduated_now: bool,
+    pub accumulating_now: bool,
     pub bonding_money: u128,
 }
 
@@ -139,7 +141,7 @@ pub struct Undo {
     k_at_f: u128,
     k_floor_tokens: u64,
     k_kept: u32,
-    graduated: bool,
+    accumulating: bool,
     touched: u64,
     n: u8,
     snaps: [Snap; UNDO_MAX],
@@ -167,7 +169,7 @@ impl Undo {
         k_at_f: 0,
         k_floor_tokens: 0,
         k_kept: 0,
-        graduated: false,
+        accumulating: false,
         touched: 0,
         n: 0,
         snaps: [Snap { i: 0, ask_left: 0, back: 0, place: 0 }; UNDO_MAX],
@@ -194,10 +196,50 @@ impl Undo {
         self.k_at_f = b.k_at_f;
         self.k_floor_tokens = b.k_floor_tokens;
         self.k_kept = b.k_kept;
-        self.graduated = b.graduated;
+        self.accumulating = b.accumulating;
         self.touched = 0;
         self.n = 0;
         self.n_bought = 0;
+    }
+
+    #[cfg(not(target_os = "solana"))]
+    pub fn start_quote(&mut self) {
+        self.touched = 0;
+        self.n = 0;
+        self.n_bought = 0;
+    }
+
+    #[cfg(not(target_os = "solana"))]
+    pub fn reset_quote_book(&self, b: &mut Book, base: &Book) {
+        b.sqrt_p = base.sqrt_p;
+        b.sqrt_f = base.sqrt_f;
+        b.sqrt_l_max = base.sqrt_l_max;
+        b.floor = base.floor;
+        b.floor_tokens = base.floor_tokens;
+        let nb = (b.n_bands.max(base.n_bands) as usize).min(BIDS_MAX);
+        b.n_bands = base.n_bands;
+        b.n_c = base.n_c;
+        for j in 0..nb {
+            b.band_edge[j] = base.band_edge[j];
+            b.band_money[j] = base.band_money[j];
+            b.band_tokens[j] = base.band_tokens[j];
+            b.band_f[j] = base.band_f[j];
+            b.band_f_claim[j] = base.band_f_claim[j];
+        }
+        b.band_edge[nb] = base.band_edge[nb];
+        b.ck_at_f = base.ck_at_f;
+        b.ck_floor_tokens = base.ck_floor_tokens;
+        b.kpot = base.kpot;
+        b.k_at_f = base.k_at_f;
+        b.k_floor_tokens = base.k_floor_tokens;
+        b.k_kept = base.k_kept;
+        b.accumulating = base.accumulating;
+        for s in &self.snaps[..self.n as usize] {
+            let (r, o) = (&mut b.ranges[s.i as usize], &base.ranges[s.i as usize]);
+            r.ask_left = o.ask_left;
+            r.back = o.back;
+            r.place = o.place;
+        }
     }
 
     pub fn bought(&self) -> &[Piece] {
@@ -254,7 +296,7 @@ impl Undo {
         b.k_at_f = self.k_at_f;
         b.k_floor_tokens = self.k_floor_tokens;
         b.k_kept = self.k_kept;
-        b.graduated = self.graduated;
+        b.accumulating = self.accumulating;
         for s in &self.snaps[..self.n as usize] {
             let r = &mut b.ranges[s.i as usize];
             r.ask_left = s.ask_left;
@@ -305,7 +347,8 @@ fn cp_down(l: u128, lo: Sqrt, p: Sqrt, rem: u64, held: u128) -> Result<(u64, u12
     } else {
         let p2 = ov(sqrt_after_tokens(l, p, rem as u128))?.max(lo);
         if p2 >= p {
-            return Ok((0, 0, p));
+            let q = ov(flat_money_for_tokens(lo, rem as u128, Round::Down))?.min(held);
+            return Ok(if q == 0 { (0, 0, p) } else { (rem, q, p) });
         }
         (p2, ov(tokens_between(l, p2, p, Round::Up))?.min(rem as u128) as u64)
     };
@@ -358,7 +401,7 @@ impl Book {
 
     fn charge<M: Lg>(&self, acc: &mut FeeAcc<M>, q: u128) -> Result<(), MathError> {
         if q > 0 {
-            let at = super::fees::rates_at(self.graduated, self.own_fees, &self.fee_ppm, &self.fee_start_ppm, self.sqrt_fee_a, self.sqrt_fee_b, self.sqrt_p, &mut acc.memo);
+            let at = super::fees::office_rates_ppm(&super::fees::rates_at(self.accumulating, self.own_fees, &self.fee_ppm, &self.fee_start_ppm, self.sqrt_fee_a, self.sqrt_fee_b, self.sqrt_p, &mut acc.memo), self.fee_discount_bps);
             ov(acc.add(q, &at))?;
         }
         Ok(())
@@ -369,7 +412,8 @@ impl Book {
     }
 
     pub fn fees_at_memo<M: Lg + ?Sized>(&self, sqrt_p: Sqrt, memo: &mut M) -> [u32; FEE_LEGS] {
-        super::fees::rates_at(self.graduated, self.own_fees, &self.fee_ppm, &self.fee_start_ppm, self.sqrt_fee_a, self.sqrt_fee_b, sqrt_p, memo)
+        let at = super::fees::rates_at(self.accumulating, self.own_fees, &self.fee_ppm, &self.fee_start_ppm, self.sqrt_fee_a, self.sqrt_fee_b, sqrt_p, memo);
+        super::fees::office_rates_ppm(&at, self.fee_discount_bps)
     }
 
     pub fn empty(sqrt_p: Sqrt, fee_ppm: [u32; FEE_LEGS]) -> Book {
@@ -396,10 +440,11 @@ impl Book {
             fee_start_ppm: [0; FEE_LEGS],
             sqrt_fee_a: 0,
             sqrt_fee_b: 0,
-            graduated: false,
+            accumulating: false,
             own_fees: false,
             n_ranges: 0,
             ranges: [Range::default(); RANGES_MAX],
+            fee_discount_bps: 0,
         }
     }
 
@@ -534,8 +579,22 @@ impl Book {
         self.f_own() + self.ranges[..self.n_ranges as usize].iter().map(|r| r.place).sum::<u128>()
     }
 
+    pub fn accelerated(&self) -> bool {
+        self.accumulating && self.sqrt_f == 0
+    }
+
     pub fn sqrt_t0(&self) -> Sqrt {
-        self.ranges[..self.n_ranges as usize].iter().rev().find(|r| r.kind == KIND_TAIL).map(|r| r.sqrt_a).unwrap_or(SQRT_TAIL_END)
+        let mut t = SQRT_TAIL_END;
+        let mut seen = false;
+        for r in self.ranges[..self.n_ranges as usize].iter().rev() {
+            if r.kind == KIND_TAIL {
+                t = r.sqrt_a;
+                seen = true;
+            } else if seen {
+                break;
+            }
+        }
+        t
     }
 
     pub fn tokens_held(&self) -> u128 {
@@ -607,6 +666,9 @@ impl Book {
         if self.kpot && self.n_bands > self.n_c + 1 {
             return Err(MathError::SqrtRange);
         }
+        if self.kpot && !self.accelerated() && nb == self.n_c as usize + 1 && self.band_money[nb - 1] > 0 && self.band_edge[nb - 1] > self.sqrt_t0() {
+            return Err(MathError::SqrtRange);
+        }
         if (!self.kpot && self.k_kept != 0) || (self.n_c < 32 && self.k_kept >> self.n_c != 0) {
             return Err(MathError::SqrtRange);
         }
@@ -621,6 +683,19 @@ impl Book {
         if self.sqrt_f != 0 && self.sqrt_f == p && self.floor_tokens > 0 {
             return Some(Part::Floor);
         }
+        #[cfg(not(target_os = "solana"))]
+        if let Some(h) = scan_hint(self) {
+            let mut m = h.flat;
+            while m != 0 {
+                let i = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let r = &self.ranges[i];
+                if r.is_flat() && r.sqrt_a == p && r.held() > 0 {
+                    return Some(Part::Range(i));
+                }
+            }
+            return None;
+        }
         (0..self.n_ranges as usize)
             .find(|i| {
                 let r = &self.ranges[*i];
@@ -631,7 +706,20 @@ impl Book {
 
     fn flat_down(&self) -> Option<Part> {
         let p = self.sqrt_p;
-        if let Some(i) = (0..self.n_ranges as usize).rev().find(|i| self.ranges[*i].sqrt_a == p && self.flat_bids(*i)) {
+        #[cfg(not(target_os = "solana"))]
+        let hinted = scan_hint(self);
+        #[cfg(target_os = "solana")]
+        let hinted: Option<ScanHint> = None;
+        if let Some(h) = hinted {
+            let mut m = h.flat;
+            while m != 0 {
+                let i = 63 - m.leading_zeros() as usize;
+                m &= !(1u64 << i);
+                if self.ranges[i].sqrt_a == p && self.flat_bids(i) {
+                    return Some(Part::Range(i));
+                }
+            }
+        } else if let Some(i) = (0..self.n_ranges as usize).rev().find(|i| self.ranges[*i].sqrt_a == p && self.flat_bids(*i)) {
             return Some(Part::Range(i));
         }
         if self.sqrt_f == p && self.floor_bids() {
@@ -642,6 +730,25 @@ impl Book {
 
     fn cp_piece_up(&self) -> Option<Part> {
         let p = self.sqrt_p;
+        #[cfg(not(target_os = "solana"))]
+        if scan_hint(self).is_some_and(|h| h.mono) {
+            let n = self.n_ranges as usize;
+            let start = self.ranges[..n].partition_point(|r| r.sqrt_b <= p);
+            for i in start..n {
+                let r = &self.ranges[i];
+                if r.sqrt_a > p {
+                    break;
+                }
+                let (lo, hi) = (self.range_lo(r), r.sqrt_b);
+                if !r.is_flat() && lo < hi && lo <= p && p < hi && r.held() > 0 {
+                    return Some(Part::Range(i));
+                }
+            }
+            return (0..self.n_bands as usize).find(|j| {
+                let (lo, hi) = (self.band_edge[*j + 1], self.band_edge[*j]);
+                lo < hi && lo <= p && p < hi && self.band_tokens[*j] > 0
+            }).map(Part::Band);
+        }
         self.pieces().find(|pc| {
             let (lo, hi) = self.cp_edges(*pc);
             !self.is_flat(*pc) && lo < hi && lo <= p && p < hi && self.tokens_of(*pc) > 0
@@ -690,26 +797,26 @@ impl Book {
 
     fn l_up(&self, pc: Part, hi: Sqrt) -> Result<u128, MathError> {
         match pc {
-            Part::Range(i) => ov(self.ranges[i].liquidity()),
+            Part::Range(i) => ov(range_l(&self.ranges[i], i)),
             _ => ov(liquidity_for_tokens(self.sqrt_p, hi, self.tokens_of(pc) as u128)),
         }
     }
 
     fn l_down(&self, pc: Part, lo: Sqrt) -> Result<u128, MathError> {
         match pc {
-            Part::Range(i) => ov(self.ranges[i].liquidity()),
+            Part::Range(i) => ov(range_l(&self.ranges[i], i)),
             _ => ov(liquidity_for_money(lo, self.sqrt_p, self.money_of(pc))),
         }
     }
 
-    fn graduate(&mut self) -> Result<u128, MathError> {
+    fn accumulate(&mut self) -> Result<u128, MathError> {
         let b = &mut self.ranges[0];
         let raised = b.place;
         self.floor = add(self.floor, raised)?;
         b.place = 0;
         self.sqrt_f = b.sqrt_a;
         self.sqrt_l_max = self.sqrt_l_max.max(b.sqrt_a);
-        self.graduated = true;
+        self.accumulating = true;
         Ok(raised)
     }
 
@@ -719,8 +826,18 @@ impl Book {
         self.walk_up_from(budget, WalkUp::default(), &mut acc, MAX_WALK_STEPS, u)
     }
 
-    #[inline(never)]
+    #[inline]
     pub fn walk_up_from<M: Lg>(&mut self, budget: u128, w0: WalkUp, acc: &mut FeeAcc<M>, max_steps: u8, u: &mut Undo) -> Result<WalkUp, MathError> {
+        self.walk_up_opt(budget, w0, acc, max_steps, u, None)
+    }
+
+    #[inline]
+    pub fn walk_up_from_ts<M: Lg>(&mut self, budget: u128, w0: WalkUp, acc: &mut FeeAcc<M>, max_steps: u8, u: &mut Undo, ov: &mut Overlay) -> Result<WalkUp, MathError> {
+        self.walk_up_opt(budget, w0, acc, max_steps, u, Some(ov))
+    }
+
+    #[inline(never)]
+    pub(crate) fn walk_up_opt<M: Lg>(&mut self, budget: u128, w0: WalkUp, acc: &mut FeeAcc<M>, max_steps: u8, u: &mut Undo, mut ts: Option<&mut Overlay>) -> Result<WalkUp, MathError> {
         let mut rem = budget;
         let mut w = WalkUp { budget_hit: false, ..w0 };
         while rem > 0 {
@@ -757,9 +874,9 @@ impl Book {
                         w.from_first += take - tb;
                         if bonding {
                             r.place = add(r.place, cost)?;
-                            if r.held() == 0 && !self.graduated {
-                                w.bonding_money = self.graduate()?;
-                                w.graduated_now = true;
+                            if r.held() == 0 && !self.accumulating {
+                                w.bonding_money = self.accumulate()?;
+                                w.accumulating_now = true;
                             }
                         } else {
                             self.sqrt_l_max = self.sqrt_l_max.max(s);
@@ -774,9 +891,27 @@ impl Book {
                 continue;
             }
             if let Some(pc) = self.cp_piece_up() {
-                let (_, hi) = self.cp_edges(pc);
+                let (_, mut hi) = self.cp_edges(pc);
                 let l = self.l_up(pc, hi)?;
                 let p = self.sqrt_p;
+                if let (Part::Range(i), Some(o)) = (pc, ts.as_deref_mut()) {
+                    if self.ranges[i].kind == KIND_TAIL {
+                        if let Some(e) = o.next_edge_above(p) {
+                            hi = hi.min(e);
+                        }
+                        if (0..TS_MAX).any(|k| o.live_at(k, p)) {
+                            u.touch(self, i)?;
+                            let moved = self.tail_ts_up(i, l, hi, &mut rem, &mut w, acc, u, o)?;
+                            if self.sqrt_p == hi {
+                                continue;
+                            }
+                            if !moved || rem == 0 || self.tokens_of(pc) > 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let moved = match pc {
                     Part::Range(i) => {
                         u.touch(self, i)?;
@@ -885,6 +1020,76 @@ impl Book {
         *rem -= q;
         w.money += q;
         w.tokens += dt;
+        w.from_first += dt;
+        self.charge(acc, q)?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn tail_ts_up<M: Lg>(&mut self, i: usize, l: u128, hi: Sqrt, rem: &mut u128, w: &mut WalkUp, acc: &mut FeeAcc<M>, u: &mut Undo, o: &mut Overlay) -> Result<bool, MathError> {
+        let p = self.sqrt_p;
+        let held = self.ranges[i].ask_left;
+        if held == 0 || p >= hi || l == 0 {
+            return Ok(false);
+        }
+        let mut live = [false; TS_MAX];
+        let (mut l_sum, mut parts) = (l, 1u128);
+        let mut full = money_between(l, p, hi, Round::Up);
+        for (k, lk) in live.iter_mut().enumerate() {
+            if o.live_at(k, p) {
+                *lk = true;
+                let lr = o.ranges[k].l;
+                l_sum = add(l_sum, lr)?;
+                parts += 1;
+                full = full.and_then(|q| money_between(lr, p, hi, Round::Up).and_then(|x| q.checked_add(x)));
+            }
+        }
+        let p2 = match full {
+            Some(q) if *rem >= q => hi,
+            _ => {
+                if *rem <= parts {
+                    return Ok(false);
+                }
+                ov(sqrt_after_money(l_sum, p, *rem - parts))?.min(hi)
+            }
+        };
+        if p2 <= p {
+            return Ok(false);
+        }
+        let dt = ov(tokens_between(l, p, p2, Round::Down))?.min(held as u128) as u64;
+        let q_tail = ov(money_between(l, p, p2, Round::Up))?;
+        let (mut tok, mut q) = (dt as u128, q_tail);
+        let mut fills = [(Sale::default(), TsRange::default()); TS_MAX];
+        for k in 0..TS_MAX {
+            if live[k] {
+                fills[k] = fill(&o.ranges[k], p, p2).map_err(|_| MathError::Overflow)?;
+                tok += fills[k].0.tokens as u128;
+                q = add(q, fills[k].0.money)?;
+            }
+        }
+        if tok == 0 && p2 < hi {
+            return Ok(false);
+        }
+        let left = ov(rem.checked_sub(q))?;
+        self.ranges[i].ask_left -= dt;
+        self.sqrt_p = p2;
+        self.sqrt_l_max = self.sqrt_l_max.max(p2);
+        if dt > 0 || q_tail > 0 {
+            u.buy_first(i, p, p2, q_tail, dt)?;
+        }
+        for k in 0..TS_MAX {
+            if live[k] {
+                let (s, after) = fills[k];
+                o.ranges[k] = after;
+                let acc_k = &mut o.sold[k];
+                acc_k.tokens = acc_k.tokens.checked_add(s.tokens).ok_or(MathError::Overflow)?;
+                acc_k.money = add(acc_k.money, s.money)?;
+            }
+        }
+        *rem = left;
+        w.money = add(w.money, q)?;
+        w.tokens = u64::try_from(tok).ok().and_then(|t| w.tokens.checked_add(t)).ok_or(MathError::Overflow)?;
         w.from_first += dt;
         self.charge(acc, q)?;
         Ok(true)
@@ -1003,3 +1208,84 @@ impl Book {
 mod cp;
 #[cfg(not(target_os = "solana"))]
 pub use cp::WalkCheckpoints;
+
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
+pub(crate) struct ScanHint {
+    book: *const Book,
+    n: u8,
+    flat: u64,
+    mono: bool,
+}
+
+#[cfg(not(target_os = "solana"))]
+std::thread_local! {
+    static SCAN_HINT: core::cell::Cell<Option<ScanHint>> = const { core::cell::Cell::new(None) };
+}
+
+#[cfg(not(target_os = "solana"))]
+#[inline(always)]
+fn scan_hint(b: &Book) -> Option<ScanHint> {
+    SCAN_HINT.with(|c| c.get()).filter(|h| core::ptr::eq(h.book, b) && h.n == b.n_ranges)
+}
+
+#[cfg(not(target_os = "solana"))]
+impl ScanHint {
+    pub(crate) fn of(b: &Book) -> Option<ScanHint> {
+        let n = b.n_ranges as usize;
+        if n > 64 || n > RANGES_MAX {
+            return None;
+        }
+        let r = &b.ranges[..n];
+        let flat = r.iter().enumerate().filter(|(_, x)| x.is_flat()).fold(0u64, |m, (i, _)| m | 1u64 << i);
+        let mono = r.windows(2).all(|w| w[0].sqrt_a <= w[1].sqrt_a && w[0].sqrt_b <= w[1].sqrt_b);
+        Some(ScanHint { book: b as *const Book, n: b.n_ranges, flat, mono })
+    }
+
+    #[inline(always)]
+    pub(crate) fn with<R>(h: Option<ScanHint>, f: impl FnOnce() -> R) -> R {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                SCAN_HINT.with(|c| c.set(None));
+            }
+        }
+        let prev = SCAN_HINT.with(|c| c.replace(h));
+        let _clear = Clear;
+        let r = f();
+        SCAN_HINT.with(|c| c.set(prev));
+        core::mem::forget(_clear);
+        r
+    }
+}
+
+#[inline(always)]
+#[allow(unused_variables)]
+fn range_l(r: &Range, i: usize) -> Option<u128> {
+    #[cfg(not(target_os = "solana"))]
+    {
+        #[derive(Clone, Copy)]
+        struct E {
+            a: Sqrt,
+            b: Sqrt,
+            t: u64,
+            l: Option<u128>,
+        }
+        std::thread_local! {
+            static L_MEMO: core::cell::RefCell<[Option<E>; RANGES_MAX]> = const { core::cell::RefCell::new([None; RANGES_MAX]) };
+        }
+        L_MEMO.with(|m| match m.try_borrow_mut() {
+            Ok(mut m) if i < RANGES_MAX => match m[i] {
+                Some(e) if e.a == r.sqrt_a && e.b == r.sqrt_b && e.t == r.tokens => e.l,
+                _ => {
+                    let l = r.liquidity();
+                    m[i] = Some(E { a: r.sqrt_a, b: r.sqrt_b, t: r.tokens, l });
+                    l
+                }
+            },
+            _ => r.liquidity(),
+        })
+    }
+    #[cfg(target_os = "solana")]
+    r.liquidity()
+}

@@ -4,6 +4,29 @@ use super::sqrt::{flat_money_for_tokens, sqrt_of_ratio, sqrt_scale_down_bps, Sqr
 use super::wide::{mul_div, Round};
 use crate::MathError;
 
+pub fn tail_f_share(m: u128, sqrt_f: Sqrt, tokens: u64) -> Result<u128, MathError> {
+    Ok(m.min(ov(flat_money_for_tokens(sqrt_f, tokens as u128, Round::Up))?))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Accelerate {
+    pub f: u128,
+    pub c: u128,
+    pub k: u128,
+    pub rest: u128,
+}
+
+pub fn accelerate_split(m: u128, sqrt_f: Sqrt, tokens: u64, t: u128, c_have: u128, k_have: u128, c_share_bps: u16) -> Result<Accelerate, MathError> {
+    let f = tail_f_share(m, sqrt_f, tokens)?;
+    let rem = m - f;
+    let (t_c, _) = share_split(t, c_share_bps);
+    let gap_c = t_c.saturating_sub(c_have);
+    let gap_k = (t - t_c).saturating_sub(k_have);
+    let x = rem.min(gap_c.saturating_add(gap_k));
+    let (c, k) = pots_split(x, c_share_bps, gap_c, gap_k);
+    Ok(Accelerate { f, c, k, rest: rem - x })
+}
+
 pub const MS_TEAM: u8 = 1;
 pub const MS_HOLDER: u8 = 2;
 pub const LEG_TEAM: usize = 0;
@@ -21,12 +44,14 @@ pub struct SplitRow {
     pub c_share_bps: u16,
     pub ms_class: u8,
     pub platform_ms_bps: u16,
-    pub floor_ms_bps: u16, #[doc = "STUDY (2026-12-11, `v2::recycle`, host only, never on chain): where F's own tokens go after a graduated trade; 0 keeps them at `f`."] #[cfg(not(target_os = "solana"))] pub recycle: u8,
+    pub floor_ms_bps: u16,
+    pub holder_ms_bps: u16,
+    pub recycle: u8,
 }
 
 impl SplitRow {
     pub fn new(phi_bps: u16, ck_bps: u16, ms_class: u8) -> SplitRow {
-        SplitRow { phi_bps, ck_bps, wc_bps: 300, c_share_bps: 5_000, ms_class, platform_ms_bps: 1_000, floor_ms_bps: 1_000, #[cfg(not(target_os = "solana"))] recycle: 0 }
+        SplitRow { phi_bps, ck_bps, wc_bps: 300, c_share_bps: 5_000, ms_class, platform_ms_bps: 1_000, floor_ms_bps: 1_000, holder_ms_bps: 0, recycle: 0 }
     }
 }
 
@@ -49,6 +74,7 @@ pub struct SplitIn {
     pub k0: u128,
     pub held: u64,
     pub s_new: u64,
+    pub fees: u128,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,15 +100,20 @@ pub fn share_split(x: u128, c_share_bps: u16) -> (u128, u128) {
 }
 
 pub fn pots_split(x: u128, c_share_bps: u16, gap_c: u128, gap_k: u128) -> (u128, u128) {
-    let (mut c, mut k) = share_split(x, c_share_bps);
-    if c > gap_c {
-        k += c - gap_c;
-        c = gap_c;
-    } else if k > gap_k {
-        c += k - gap_k;
-        k = gap_k;
+    let _ = (gap_c, gap_k);
+    share_split(x, c_share_bps)
+}
+
+fn take_halves(x: u128, a: u128, b: u128) -> (u128, u128) {
+    let (mut ta, mut tb) = share_split(x, 5_000);
+    if ta > a {
+        tb += ta - a;
+        ta = a;
+    } else if tb > b {
+        ta += tb - b;
+        tb = b;
     }
-    (c, k)
+    (ta, tb)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,7 +130,7 @@ pub fn top_up(short: u128, parts: [u128; 3], c0: u128, k0: u128) -> TopUp {
         return t;
     }
     let x = short.min(parts[0].saturating_add(parts[1]));
-    let (xc, xk) = pots_split(x, 5_000, parts[0], parts[1]);
+    let (xc, xk) = take_halves(x, parts[0], parts[1]);
     t.parts[0] -= xc;
     t.parts[1] -= xk;
     let mut left = short - x;
@@ -107,7 +138,7 @@ pub fn top_up(short: u128, parts: [u128; 3], c0: u128, k0: u128) -> TopUp {
     t.parts[2] -= m;
     left -= m;
     let y = left.min(c0.saturating_add(k0));
-    (t.c_take, t.k_take) = pots_split(y, 5_000, c0, k0);
+    (t.c_take, t.k_take) = take_halves(y, c0, k0);
     t
 }
 
@@ -161,6 +192,32 @@ pub fn floor_after(row: &SplitRow, sqrt_f: Sqrt, f_back: u128, tokens: u128, sqr
     Ok(sqrt_f.max(r.min(cap)))
 }
 
+pub fn book_milestones(row: &SplitRow, ms: u128) -> Option<[u128; 4]> {
+    let mut booked = [0u128; 4];
+    booked[LEG_PLATFORM] = mul_div(ms, row.platform_ms_bps as u128, 10_000, Round::Down)?;
+    booked[LEG_FLOOR] = mul_div(ms, row.floor_ms_bps as u128, 10_000, Round::Down)?;
+    let holder_bps = if row.ms_class == MS_TEAM { row.holder_ms_bps as u32 } else { 0 };
+    let holder = mul_div(ms, holder_bps as u128, 10_000, Round::Down)?;
+    let class = ms.checked_sub(booked[LEG_PLATFORM].checked_add(booked[LEG_FLOOR])?.checked_add(holder)?)?;
+    if row.platform_ms_bps as u32 + row.floor_ms_bps as u32 + holder_bps == 10_000 {
+        booked[LEG_PLATFORM] += class;
+    } else {
+        booked[if row.ms_class == MS_TEAM { LEG_TEAM } else { LEG_HOLDER }] = class;
+    }
+    booked[LEG_HOLDER] += holder;
+    Some(booked)
+}
+
+pub fn split_accelerated(row: &SplitRow, pieces: &[Piece]) -> Result<Split, MathError> {
+    let (mut c_add, mut k_add) = (0u128, 0u128);
+    for p in pieces {
+        let (c, k) = share_split(p.money, row.c_share_bps);
+        c_add = ov(c_add.checked_add(c))?;
+        k_add = ov(k_add.checked_add(k))?;
+    }
+    Ok(Split { ck_add: ov(c_add.checked_add(k_add))?, c_add, k_add, ..Split::default() })
+}
+
 pub fn split(row: &SplitRow, ranges: &[Range], inp: &SplitIn, pieces: &[Piece]) -> Result<Split, MathError> {
     split_checked(row, ranges, inp, pieces).map(|(s, _)| s)
 }
@@ -173,15 +230,23 @@ pub fn split_checked(row: &SplitRow, ranges: &[Range], inp: &SplitIn, pieces: &[
     let (mut c_add, mut k_add, mut ms, mut order_ok) = (0u128, 0u128, 0u128, true);
     let cs = row.c_share_bps;
     let mut top_need = 0u128;
+    let mut tail_rest = 0u128;
     for p in pieces {
         let r = ov(ranges.get(p.range as usize))?;
         let m = p.money;
         sr += p.tokens as u128;
-        let cap = f_cap(m, r.psi_bps, inp.sqrt_f, p.sqrt_lo)?;
-        let need_all = f_need_held(row, inp.sqrt_f, p.sqrt_hi, sr + inp.held as u128, s0);
-        if r.kind != KIND_TAIL {
-            top_need = need_all;
+        if r.kind == KIND_TAIL {
+            let t = ck_target(row, p.sqrt_hi, sr as u64)?;
+            let a = accelerate_split(m, inp.sqrt_f, p.tokens, t, inp.c0.saturating_add(c_add), inp.k0.saturating_add(k_add), cs)?;
+            fr = ov(fr.checked_add(a.f).and_then(|v| v.checked_add(a.rest)))?;
+            c_add = ov(c_add.checked_add(a.c))?;
+            k_add = ov(k_add.checked_add(a.k))?;
+            tail_rest = ov(tail_rest.checked_add(a.rest))?;
+            continue;
         }
+        let need_all = f_need_held(row, inp.sqrt_f, p.sqrt_hi, sr + inp.held as u128, s0);
+        top_need = need_all;
+        let cap = f_cap(m, r.psi_bps, inp.sqrt_f, p.sqrt_lo)?;
         let need = need_all.saturating_sub(ov(fr.checked_add(inp.f_claims))?);
         let d_f = cap.min(need);
         fr = ov(fr.checked_add(d_f))?;
@@ -227,13 +292,24 @@ pub fn split_checked(row: &SplitRow, ranges: &[Range], inp: &SplitIn, pieces: &[
     let [c_add, k_add, ms] = tu.parts;
     let (c_take, k_take) = (tu.c_take, tu.k_take);
     let (ck_add, ck_take) = (c_add + k_add, c_take + k_take);
-    let back = ov(fr.checked_add(inp.f_claims))?;
+    let mut back = ov(fr.checked_add(inp.f_claims))?;
+    {
+        let paced_back = back.saturating_sub(s0.saturating_add(tail_rest).saturating_sub(inp.fees));
+        let hi = pieces
+            .iter()
+            .filter(|p| ranges.get(p.range as usize).is_some_and(|r| r.kind != KIND_TAIL))
+            .map(|p| p.sqrt_hi)
+            .max();
+        let n_units = inp.s_new as u128 + inp.held as u128;
+        let at_phi = hi.map_or(0, |h| {
+            flat_money_for_tokens(h, n_units, Round::Up)
+                .and_then(|v| mul_div(v, row.phi_bps as u128, 10_000, Round::Up))
+                .unwrap_or(u128::MAX)
+        });
+        back = paced_back.max(at_phi.min(back));
+    }
     let sqrt_f_new = floor_after(row, inp.sqrt_f, back, inp.s_new as u128 + inp.held as u128, inp.sqrt_p1)?;
-    let mut booked = [0u128; 4];
-    booked[LEG_PLATFORM] = ov(mul_div(ms, row.platform_ms_bps as u128, 10_000, Round::Down))?;
-    booked[LEG_FLOOR] = ov(mul_div(ms, row.floor_ms_bps as u128, 10_000, Round::Down))?;
-    let class = ov(ms.checked_sub(booked[LEG_PLATFORM] + booked[LEG_FLOOR]))?;
-    booked[if row.ms_class == MS_TEAM { LEG_TEAM } else { LEG_HOLDER }] = class;
+    let booked = ov(book_milestones(row, ms))?;
     Ok((Split { d_f: fr - inp.f_total, ck_add, ck_take, ms, booked, sqrt_f_new, c_add, k_add, c_take, k_take }, order_ok))
 }
 
@@ -273,7 +349,7 @@ mod tests {
     fn inp(f: f64, f_total: u128, ck0: u128, held: u64, circ0: u64, ps: &[Piece]) -> SplitIn {
         let n: u64 = ps.iter().map(|p| p.tokens).sum();
         let (c0, k0) = share_split(ck0, 5_000);
-        SplitIn { sqrt_f: sq(f), sqrt_p1: ps.last().map(|p| p.sqrt_hi).unwrap_or(sq(1.0)), f_total, f_claims: 0, c0, k0, held, s_new: circ0 + n }
+        SplitIn { sqrt_f: sq(f), sqrt_p1: ps.last().map(|p| p.sqrt_hi).unwrap_or(sq(1.0)), f_total, f_claims: 0, c0, k0, held, s_new: circ0 + n, fees: 0 }
     }
     fn ck0(st: &SplitIn) -> u128 {
         st.c0 + st.k0
@@ -289,15 +365,36 @@ mod tests {
         let s0 = (fr + fc - f * (sr + xh)).max(0.0);
         let (mut c_add, mut k_add, mut ms, mut top) = (0.0, 0.0, 0.0, 0.0f64);
         let (c0, k0) = (st.c0 as f64, st.k0 as f64);
+        let mut tail_rest = 0.0f64;
         for p in ps {
             let r = &rs[p.range as usize];
             let (lo, hi, m) = (fs(p.sqrt_lo), fs(p.sqrt_hi), p.money as f64);
             sr += p.tokens as f64;
+            if r.kind == KIND_TAIL {
+                let d_f = m.min(f * p.tokens as f64);
+                let rem = m - d_f;
+                let cs = row.c_share_bps as f64 / 1e4;
+                let t = row.ck_bps as f64 / 1e4 * hi * hi * sr;
+                let gc = (t * cs - (c0 + c_add)).max(0.0);
+                let gk = (t * (1.0 - cs) - (k0 + k_add)).max(0.0);
+                let x = rem.min(gc + gk);
+                let (mut c, mut k) = (x * cs, x * (1.0 - cs));
+                if c > gc {
+                    k += c - gc;
+                    c = gc;
+                } else if k > gk {
+                    c += k - gk;
+                    k = gk;
+                }
+                c_add += c;
+                k_add += k;
+                fr += d_f + (rem - x);
+                tail_rest += rem - x;
+                continue;
+            }
             let psi = (r.psi_bps as f64 / 1e4).max(f / (lo * lo)).min(1.0);
             let need_all = (f * (sr + xh) + s0).max(phi * hi * hi * (sr + xh));
-            if r.kind != KIND_TAIL {
-                top = need_all;
-            }
+            top = need_all;
             let need = need_all - (fr + fc);
             let d_f = (psi * m).min(need.max(0.0));
             fr += d_f;
@@ -356,7 +453,11 @@ mod tests {
             fr += m2 + short.min(c0 + k0);
         }
         let ck_add = c_add + k_add;
-        let fnew = f.max(((fr + fc) / (s_new + xh)).min(p1 * (1.0 - row.wc_bps as f64 / 1e4)));
+        let hi = ps.iter().filter(|p| rs[p.range as usize].kind != KIND_TAIL).map(|p| fs(p.sqrt_hi)).fold(0.0f64, f64::max);
+        let at_phi = phi * hi * hi * (s_new + xh);
+        let back = fr + fc;
+        let back = (back - (s0 + tail_rest - st.fees as f64).max(0.0)).max(0.0).max(at_phi.min(back));
+        let fnew = f.max((back / (s_new + xh)).min(p1 * (1.0 - row.wc_bps as f64 / 1e4)));
         (fr - st.f_total as f64, ck_add, ms, fnew)
     }
 
@@ -406,7 +507,7 @@ mod tests {
     #[test]
     fn empty_buy_splits_nothing() {
         let (row, circ0, ftot, ck) = funded(5_000, 700);
-        let st = SplitIn { sqrt_f: sq(0.5), sqrt_p1: sq(1.0), f_total: ftot, f_claims: 0, c0: ck.div_ceil(2), k0: ck / 2, held: 0, s_new: circ0 };
+        let st = SplitIn { sqrt_f: sq(0.5), sqrt_p1: sq(1.0), f_total: ftot, f_claims: 0, c0: ck.div_ceil(2), k0: ck / 2, held: 0, s_new: circ0, fees: 0 };
         let s = split(&row, &[], &st, &[]).unwrap();
         assert_eq!((s.d_f, s.ck_add, s.ms), (0, 0, 0));
         assert!(s.sqrt_f_new >= st.sqrt_f);
@@ -498,7 +599,30 @@ mod tests {
         let st = inp(0.49, ftot, ck * 40, 0, circ0, &ps);
         let s = check(&row, &rs, &st, &ps);
         assert_eq!(s.ck_take, 0, "the Tail is exempt");
-        assert!(s.ck_add > 0);
+        let money: u128 = ps.iter().map(|p| p.money).sum();
+        assert_eq!((s.ck_add, s.ms, s.d_f), (0, 0, money));
+        let st0 = inp(0.49, ftot, 0, 0, circ0, &ps);
+        let s0 = check(&row, &rs, &st0, &ps);
+        assert_eq!((s0.ck_take, s0.ms), (0, 0), "the Tail is exempt, no Milestones");
+        assert!(s0.c_add > 0 && s0.k_add > 0, "C and K each fill: {} {}", s0.c_add, s0.k_add);
+        let back: u128 = ps.iter().map(|p| tail_f_share(p.money, st0.sqrt_f, p.tokens).unwrap()).sum();
+        assert!(s0.d_f >= back, "F never under ⌈f·tokens⌉");
+        assert_eq!(s0.d_f + s0.ck_add, money);
+    }
+
+    #[test]
+    fn accelerate_split_fills_ck_then_f() {
+        let f = sq(0.5);
+        let (m, n) = (1_000_000u128, 100_000u64);
+        let back = tail_f_share(m, f, n).unwrap();
+        let a = accelerate_split(m, f, n, 300_000, 0, 0, 5_000).unwrap();
+        assert_eq!((a.f, a.c, a.k, a.rest), (back, 150_000, 150_000, m - back - 300_000));
+        let a = accelerate_split(m, f, n, 300_000, 150_000, 0, 5_000).unwrap();
+        assert_eq!((a.c, a.k, a.rest), (75_000, 75_000, m - back - 150_000));
+        let a = accelerate_split(m, f, n, 300_000, 150_000, 150_000, 5_000).unwrap();
+        assert_eq!((a.f + a.rest, a.c, a.k), (m, 0, 0));
+        let a = accelerate_split(m, f, n, u128::MAX, 0, 0, 5_000).unwrap();
+        assert_eq!((a.f, a.c + a.k, a.rest), (back, m - back, 0));
     }
 
     #[test]
@@ -551,9 +675,13 @@ mod tests {
     fn floor_never_falls_and_is_clamped_under_the_price() {
         let (row, circ0, ftot, ck) = funded(5_000, 700);
         let (rs, ps) = ladder(1.0, 1.02, 2, 100_000 * E6, rng(10_000, 0, 0));
-        let st = inp(0.49, ftot * 4, ck, 0, circ0, &ps);
+        let st = SplitIn { fees: ftot * 4, ..inp(0.49, ftot * 4, ck, 0, circ0, &ps) };
         let s = check(&row, &rs, &st, &ps);
         assert_eq!(s.sqrt_f_new, sqrt_scale_down_bps(st.sqrt_p1, row.wc_bps).unwrap());
+        let st0 = SplitIn { fees: 0, ..st };
+        let s0 = check(&row, &rs, &st0, &ps);
+        assert!(s0.sqrt_f_new > st0.sqrt_f && s0.sqrt_f_new < s.sqrt_f_new, "paced: {} vs {}", s0.sqrt_f_new, s.sqrt_f_new);
+        assert_eq!(s0.d_f, s.d_f, "the fold moves f, never F's money");
         let st2 = inp(0.9, ftot / 4, ck, 0, circ0, &ps);
         assert_eq!(split(&row, &rs, &st2, &ps).unwrap().sqrt_f_new, st2.sqrt_f);
     }
@@ -739,6 +867,7 @@ mod tests {
                 ms_class: k.get("ms_class").u() as u8,
                 platform_ms_bps: k.get("platform_ms_bps").u() as u16,
                 floor_ms_bps: k.get("floor_ms_bps").u() as u16,
+                holder_ms_bps: 0,
                 recycle: 0,
             };
             let rs: Vec<Range> = c
@@ -766,6 +895,7 @@ mod tests {
                 k0: 0,
                 held: i.get("held").u() as u64,
                 s_new: i.get("s_new").u() as u64,
+                fees: if i.has("fees") { i.get("fees").u() } else { 0 },
             };
             let ps: Vec<Piece> = c
                 .get("pieces")

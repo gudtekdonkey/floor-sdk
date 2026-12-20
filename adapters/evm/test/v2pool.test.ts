@@ -21,8 +21,8 @@ function viewOf(b: Book): LaunchBook {
     sqrtP: b.sqrtP, sqrtF: b.sqrtF, f: b.floor, bandMoney: [...b.bandMoney], nRanges: b.nRanges,
     ranges: b.ranges.slice(0, b.nRanges).map((r) => ({ sqrtA: r.sqrtA, sqrtB: r.sqrtB, tokens: r.tokens, askLeft: r.askLeft, back: r.back, place: r.place, thetaBps: r.thetaBps, psiBps: r.psiBps, kind: r.kind, class: r.class })),
     sqrtLMax: b.sqrtLMax, floorTokens: b.floorTokens, bandTokens: [...b.bandTokens], bandEdge: [...b.bandEdge],
-    nBands: b.nBands, nC: b.nC, bandF: [...b.bandF], bandFClaim: [...b.bandFClaim], ckAtF: b.ckAtF, ckFloorTokens: b.ckFloorTokens, kpot: b.kpot, kAtF: b.kAtF, kFloorTokens: b.kFloorTokens,
-    graduated: b.graduated, feePpm: [...b.feePpm],
+    nBands: b.nBands, nC: b.nC, bandF: [...b.bandF], bandFClaim: [...b.bandFClaim], ckAtF: b.ckAtF, ckFloorTokens: b.ckFloorTokens, kpot: b.kpot, ...(b.kKept ? { kKept: b.kKept } : {}), kAtF: b.kAtF, kFloorTokens: b.kFloorTokens,
+    accumulating: b.accumulating, feePpm: [...b.feePpm],
   };
 }
 
@@ -33,7 +33,7 @@ const words = (v: LaunchBook): AbiValue[] => {
     ranges.push(r ? [r.sqrtA, r.sqrtB, r.tokens, r.askLeft, r.back, r.place, BigInt(r.thetaBps), BigInt(r.psiBps), BigInt(r.kind), BigInt(r.class)] : Array(10).fill(0n));
   }
   return [[v.sqrtP, v.sqrtF, v.f, v.bandMoney, BigInt(v.nRanges), ranges, v.sqrtLMax, v.floorTokens, v.bandTokens, v.bandEdge,
-    BigInt(v.nBands), BigInt(v.nC), v.bandF, v.bandFClaim, v.ckAtF, v.ckFloorTokens, v.graduated, v.feePpm.map(BigInt), v.kAtF, v.kFloorTokens, v.kpot]];
+    BigInt(v.nBands), BigInt(v.nC), v.bandF, v.bandFClaim, v.ckAtF, v.ckFloorTokens, v.accumulating, v.feePpm.map(BigInt), v.kAtF, v.kFloorTokens, v.kpot, BigInt(v.kKept ?? 0)]];
 };
 
 function walkOut(b: Book, isBuy: boolean, n: bigint): bigint {
@@ -286,4 +286,29 @@ test("OneInchFloorAmmV2.onLogs: K logs of one launch read its book once, at the 
   assert.deepEqual([...reads].sort(), ["10", "9"], `one book read per launch, at its last log (${reads.join(",")})`);
   const byId = new Map(pool.pools().map((p) => [p.pairId, p.liquidityQuote]));
   assert.equal(byId.size, 2);
+});
+
+test("OneInchFloorAmmV2.onLogs: a StackReleased log re-reads the launch's book and fee curve at its block; liquidity holds", async () => {
+  const c = loadGoldenV2("book").cases.find((x) => x.fn === "buy" && x.state_in)!;
+  const b = bookFrom(c.state_in!);
+  const before = viewOf(b);
+  const curveBefore = bytesToHex(encodeAbi(OUT_V2.launchFeeCurve, [[b.feeStartPpm.map(BigInt), b.sqrtFeeA, b.sqrtFeeB]]));
+  const flat = bytesToHex(encodeAbi(OUT_V2.launchFeeCurve, [[b.feePpm.map(BigInt), 0n, 0n]]));
+  const amm = "0x1234567890abcdef1234567890abcdef12345678", token = "0x00000000000000000000000000000000000000bb", quote = "0x0000000000000000000000000000000000000000";
+  const reads: string[] = [];
+  const call = async (_to: string, cd: string, block?: number | "latest"): Promise<string> => {
+    if (cd.slice(0, 10) !== sel("launchBook")) { reads.push(`curve@${block}`); return block === 9 ? flat : curveBefore; }
+    reads.push(`book@${block}`);
+    return bytesToHex(encodeAbi(OUT_V2.launchBook, words(before)));
+  };
+  const pool = new OneInchFloorAmmV2(1, amm, call as never);
+  await pool.refresh({ id: 1n, token, quote, createdBlock: 1, listed: true }, 5);
+  const l0 = pool.pools()[0].liquidityQuote;
+  reads.length = 0;
+  const topic = bytesToHex(keccak256(new TextEncoder().encode("StackReleased(uint256,address,uint64,uint128,uint64)")));
+  const id = "0x" + 1n.toString(16).padStart(64, "0");
+  const creator = "0x" + "cd".padStart(64, "0");
+  await pool.onLogs([{ address: amm, topics: [topic, id, creator], data: bytesToHex(encodeAbi(["uint64", "uint128", "uint64"], [400n, 1n << 70n, 600n])), blockNumber: 9 } as never]);
+  assert.deepEqual([...reads].sort(), ["book@9", "curve@9"], "the book and the curve are read at the release's block");
+  assert.equal(pool.pools()[0].liquidityQuote, l0, "no money moved");
 });

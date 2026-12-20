@@ -79,7 +79,7 @@ pub struct Fill {
     pub out: u64,
     pub not_enough_liquidity: bool,
     pub price: f64,
-    pub graduates: bool,
+    pub accumulates: bool,
 }
 
 const Q64: f64 = 18_446_744_073_709_551_616.0;
@@ -114,7 +114,7 @@ impl Cached {
     }
 
     fn empty(price: f64) -> Fill {
-        Fill { amount: 0, out: 0, not_enough_liquidity: price <= 0.0, price, graduates: false }
+        Fill { amount: 0, out: 0, not_enough_liquidity: price <= 0.0, price, accumulates: false }
     }
 
     pub fn fill(&self, is_buy: bool, amount: u64) -> Fill {
@@ -139,7 +139,7 @@ impl Cached {
                 out: r.tokens,
                 not_enough_liquidity: r.refund > 0 && (r.budget_hit || price <= 0.0),
                 price,
-                graduates: r.graduated_now && !self.book.graduated,
+                accumulates: r.accumulating_now && !self.book.accumulating,
             }
         } else {
             if amount == 0 {
@@ -150,7 +150,7 @@ impl Cached {
             };
             let Ok(out) = u64::try_from(r.out) else { return Fill { not_enough_liquidity: true, ..Cached::empty(0.0) } };
             let price = self.rate_at(false, r.next);
-            Fill { amount: r.tokens_in - r.unfilled, out: qm.received(self.epoch, out), not_enough_liquidity: r.unfilled > 0 || price <= 0.0, price, graduates: false }
+            Fill { amount: r.tokens_in - r.unfilled, out: qm.received(self.epoch, out), not_enough_liquidity: r.unfilled > 0 || price <= 0.0, price, accumulates: false }
         }
     }
 }
@@ -349,14 +349,14 @@ impl TradingVenue for FloorVenue {
         let c = self.state.as_ref().filter(|_| self.initialized).ok_or(TradingVenueError::NotInitialized(err("the launch is not loaded or not routable")))?;
         let f = |x: u64| self.quote(QuoteRequest { amount: x, swap_type: SwapType::ExactIn, input_mint, output_mint });
         let (lower, mut upper) = find_boundaries(&f)?;
-        if is_buy && !c.book.graduated && c.fill(true, upper).graduates {
+        if is_buy && !c.book.accumulating && c.fill(true, upper).accumulates {
             let (mut lo, mut hi) = (lower, upper);
-            if c.fill(true, lo).graduates {
-                return Err(TradingVenueError::NoQuotableValue(err("every buy graduates the launch")));
+            if c.fill(true, lo).accumulates {
+                return Err(TradingVenueError::NoQuotableValue(err("every buy accumulates the launch")));
             }
             while hi - lo > 1 {
                 let mid = lo + (hi - lo) / 2;
-                if c.fill(true, mid).graduates { hi = mid } else { lo = mid }
+                if c.fill(true, mid).accumulates { hi = mid } else { lo = mid }
             }
             upper = lo;
         }

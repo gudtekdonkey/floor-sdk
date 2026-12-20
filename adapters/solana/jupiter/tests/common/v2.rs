@@ -109,10 +109,11 @@ pub fn book(s: &Value) -> Book {
         fee_start_ppm: if s["fee_start_ppm"].is_null() { [0; floor_math::v2::fees::FEE_LEGS] } else { arr(&s["fee_start_ppm"]) },
         sqrt_fee_a: opt(&s["sqrt_fee_a"]),
         sqrt_fee_b: opt(&s["sqrt_fee_b"]),
-        graduated: s["graduated"].as_bool().unwrap(),
+        accumulating: s["accumulating"].as_bool().or_else(|| s["graduated"].as_bool()).unwrap(),
         own_fees: s["own_fees"].as_bool().unwrap_or(false),
         n_ranges: n(&s["n_ranges"]),
         ranges,
+        fee_discount_bps: 0,
     }
 }
 
@@ -167,9 +168,10 @@ pub fn launch_row(b: &Book, row: &floor_math::v2::rows::Row) -> LaunchV2Account 
         flags: r.flags,
         platform_ms_bps: r.platform_ms_bps,
         floor_ms_bps: r.floor_ms_bps,
+        holder_ms_bps: r.holder_ms_bps,
         band_width_bps: [300, 0, 0, 0],
         band_share_bps: [5_000, 0, 0, 0],
-        pad_slot_rate: 0xAB,
+        recycle: 2,
         ..Default::default()
     };
     l.set_book(b).unwrap();

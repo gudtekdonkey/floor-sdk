@@ -23,7 +23,7 @@ struct Seen {
     buys: usize,
     sells: usize,
     refused: usize,
-    graduated_walks: usize,
+    accumulating_walks: usize,
     max_bands: u8,
 }
 
@@ -40,7 +40,7 @@ fn every_v2_walk_replays_receipt_for_receipt_through_the_account_bytes() {
         let mut held: u64 = 0;
         let mut rng = 0xF100_7A11u64 ^ ci as u64;
         seen.walks += 1;
-        seen.graduated_walks += b.graduated as usize;
+        seen.accumulating_walks += b.accumulating as usize;
         for op in 0..OPS {
             acc.set_book(&b).unwrap();
             let bytes = LaunchV2Account::decode(&acc.encode()).unwrap();
@@ -106,5 +106,5 @@ fn every_v2_walk_replays_receipt_for_receipt_through_the_account_bytes() {
     eprintln!("{seen:?}");
     assert_eq!(seen.walks, 1_020, "launch_book.json's cases changed: re-read them");
     assert!(seen.buys >= 5_000 && seen.sells >= 1_000, "{seen:?}");
-    assert!(seen.graduated_walks >= 200, "the walks reach graduated books: {seen:?}");
+    assert!(seen.accumulating_walks >= 200, "the walks reach accumulating books: {seen:?}");
 }

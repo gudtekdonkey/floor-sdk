@@ -34,7 +34,7 @@ pub mod off {
     pub const BANDS: usize = 40;
     pub const RAISE_USD_CENTS: usize = 56;
     pub const LAUNCH_CAP_USD_CENTS: usize = 64;
-    pub const PAD_CK: usize = 72;
+    pub const HOLDER_MS: usize = 72;
     pub const CK_TARGET_BPS: usize = 74;
     pub const FEE_START: usize = 76;
     pub const FEE_A: usize = 96;
@@ -47,13 +47,18 @@ pub const SHARE_PPB_TOTAL: u32 = 1_000_000_000;
 pub const FLAG_PLATFORM_MS: u8 = 1;
 pub const FLAG_FLOOR_MS: u8 = 2;
 pub const FLAG_UNUSED_OTHER: u8 = 4;
-pub const FLAGS_KNOWN: u8 = 0x07;
+pub const FLAG_HOLDER_MS: u8 = 8;
+pub const FLAGS_KNOWN: u8 = 0x0F;
 pub const PHI_MAX_BPS: u16 = 9_900;
 pub const FEE_LEG_MAX_PPM: u32 = 10_000;
 pub const FEE_SUM_MAX_PPM: u32 = 20_000;
 pub const BAND_SHARE_DEFAULT_BPS: u16 = 5_000;
 pub const MS_CAP_OFF: usize = 42;
 pub const RANGE_PAD_OFF: usize = 46;
+pub const TS_FLOOR_PPM_OFF: usize = RANGE_PAD_OFF;
+pub const TS_MS_MAX_PPM: u16 = 60_000;
+const _: () = assert!(TS_FLOOR_PPM_OFF + 2 == RANGE_ROW);
+pub const TS_PLATFORM_PPM_OFF: usize = ROW_GLOBALS + RANGE_PAD_OFF;
 pub const MS_CAP_PPM_MAX: u32 = 1_000_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,6 +99,7 @@ pub struct RowV2 {
     pub team_slot_max_bps: u16,
     pub platform_ms_bps: u16,
     pub floor_ms_bps: u16,
+    pub holder_ms_bps: u16,
     pub fee_ppm: [u32; 5],
     pub bands: [BandRow; BANDS_MAX],
     pub raise_usd_cents: u64,
@@ -102,6 +108,8 @@ pub struct RowV2 {
     pub fee_start_ppm: [u32; 5],
     pub fee_a_rel: u64,
     pub fee_b_rel: u64,
+    pub ts_platform_ppm: u16,
+    pub ts_floor_ppm: u16,
     pub ranges: [RangeRow; RANGES_MAX],
 }
 
@@ -119,6 +127,7 @@ impl RowV2 {
         team_slot_max_bps: 0,
         platform_ms_bps: 0,
         floor_ms_bps: 0,
+        holder_ms_bps: 0,
         fee_ppm: [0; 5],
         bands: [BandRow { width_bps: 0, share_bps: 0 }; BANDS_MAX],
         raise_usd_cents: 0,
@@ -127,6 +136,8 @@ impl RowV2 {
         fee_start_ppm: [0; 5],
         fee_a_rel: 0,
         fee_b_rel: 0,
+        ts_platform_ppm: 0,
+        ts_floor_ppm: 0,
         ranges: [RangeRow { sqrt_a_rel: 0, sqrt_b_rel: 0, share_ppb: 0, theta_bps: 0, psi_bps: 0, kind: 0, class: 0, ms_cap_ppm: 0 }; RANGES_MAX],
     };
 
@@ -139,6 +150,7 @@ impl RowV2 {
         s.wc_bps = self.wc_bps;
         s.platform_ms_bps = if self.flags & FLAG_PLATFORM_MS != 0 { self.platform_ms_bps } else { 0 };
         s.floor_ms_bps = if self.flags & FLAG_FLOOR_MS != 0 { self.floor_ms_bps } else { 0 };
+        s.holder_ms_bps = if self.flags & FLAG_HOLDER_MS != 0 { self.holder_ms_bps } else { 0 };
         s
     }
 }
@@ -177,6 +189,7 @@ pub fn row_write(r: &RowV2, b: &mut [u8; ROW_LEN]) {
         (off::TEAM_SLOT_MAX, r.team_slot_max_bps as u128, 2),
         (off::PLATFORM_MS, r.platform_ms_bps as u128, 2),
         (off::FLOOR_MS, r.floor_ms_bps as u128, 2),
+        (off::HOLDER_MS, r.holder_ms_bps as u128, 2),
         (off::RAISE_USD_CENTS, r.raise_usd_cents as u128, 8),
         (off::LAUNCH_CAP_USD_CENTS, r.launch_cap_usd_cents as u128, 8),
         (off::CK_TARGET_BPS, r.ck_target_bps as u128, 2),
@@ -203,6 +216,12 @@ pub fn row_write(r: &RowV2, b: &mut [u8; ROW_LEN]) {
         put(b, o + 40, g.kind as u128, 1);
         put(b, o + 41, g.class as u128, 1);
         put(b, o + 42, g.ms_cap_ppm as u128, 4);
+    }
+    if n >= 2 {
+        put(b, TS_PLATFORM_PPM_OFF, r.ts_platform_ppm as u128, 2);
+    }
+    if n > 0 {
+        put(b, ROW_GLOBALS + (n - 1) * RANGE_ROW + TS_FLOOR_PPM_OFF, r.ts_floor_ppm as u128, 2);
     }
 }
 
@@ -237,12 +256,12 @@ pub fn row_read(b: &[u8; ROW_LEN], r: &mut RowV2) -> Result<(), MathError> {
     if nb > BANDS_MAX {
         return Err(MathError::RowBands);
     }
-    if b[off::PAD_CK..off::PAD_CK + 2].iter().any(|x| *x != 0) || b[off::BANDS + 4 * nb..off::BANDS + 4 * BANDS_MAX].iter().any(|x| *x != 0) {
+    if b[off::BANDS + 4 * nb..off::BANDS + 4 * BANDS_MAX].iter().any(|x| *x != 0) {
         return Err(MathError::RowNonCanonical);
     }
     for i in 0..RANGES_MAX {
         let o = ROW_GLOBALS + i * RANGE_ROW;
-        let tail = if i < n { &b[o + RANGE_PAD_OFF..o + RANGE_ROW] } else { &b[o..o + RANGE_ROW] };
+        let tail = if i + 1 == n || (i == 0 && n >= 2) { &b[o + RANGE_ROW..o + RANGE_ROW] } else if i < n { &b[o + RANGE_PAD_OFF..o + RANGE_ROW] } else { &b[o..o + RANGE_ROW] };
         if tail.iter().any(|x| *x != 0) {
             return Err(MathError::RowNonCanonical);
         }
@@ -260,6 +279,7 @@ pub fn row_read(b: &[u8; ROW_LEN], r: &mut RowV2) -> Result<(), MathError> {
         team_slot_max_bps: get(b, off::TEAM_SLOT_MAX, 2) as u16,
         platform_ms_bps: get(b, off::PLATFORM_MS, 2) as u16,
         floor_ms_bps: get(b, off::FLOOR_MS, 2) as u16,
+        holder_ms_bps: get(b, off::HOLDER_MS, 2) as u16,
         fee_ppm: [0; 5],
         bands: [BandRow::default(); BANDS_MAX],
         raise_usd_cents: get(b, off::RAISE_USD_CENTS, 8) as u64,
@@ -268,6 +288,8 @@ pub fn row_read(b: &[u8; ROW_LEN], r: &mut RowV2) -> Result<(), MathError> {
         fee_start_ppm: [0; 5],
         fee_a_rel: get(b, off::FEE_A, 8) as u64,
         fee_b_rel: get(b, off::FEE_B, 8) as u64,
+        ts_platform_ppm: if n >= 2 { get(b, TS_PLATFORM_PPM_OFF, 2) as u16 } else { 0 },
+        ts_floor_ppm: if n > 0 { get(b, ROW_GLOBALS + (n - 1) * RANGE_ROW + TS_FLOOR_PPM_OFF, 2) as u16 } else { 0 },
         ranges: r.ranges,
     };
     for i in 0..5 {
@@ -359,11 +381,18 @@ fn bounds(r: &RowV2) -> Result<(), MathError> {
         || r.phi_bps > PHI_MAX_BPS
         || r.psi_tail_bps == 0
         || r.psi_tail_bps > 10_000
-        || r.platform_ms_bps as u32 + r.floor_ms_bps as u32 > 10_000
+        || r.platform_ms_bps as u32 + r.floor_ms_bps as u32 + r.holder_ms_bps as u32 > 10_000
+        || (r.holder_ms_bps > 0 && r.ms_class != MS_TEAM)
+        || (r.holder_ms_bps > 0) != (r.flags & FLAG_HOLDER_MS != 0)
+        || r.ts_platform_ppm > TS_MS_MAX_PPM
+        || r.ts_floor_ppm > TS_MS_MAX_PPM
         || r.raise_usd_cents == 0
         || r.launch_cap_usd_cents == 0
         || r.ranges().iter().any(|x| x.theta_bps > 10_000 || x.psi_bps == 0 || x.psi_bps > 10_000 || x.class > MS_HOLDER || x.ms_cap_ppm > MS_CAP_PPM_MAX)
     {
+        return Err(MathError::RowBounds);
+    }
+    if r.n_ranges == 1 && r.ts_platform_ppm != 0 {
         return Err(MathError::RowBounds);
     }
     let legs_bad = |f: &[u32; 5]| f.iter().any(|x| *x > FEE_LEG_MAX_PPM) || f.iter().sum::<u32>() > FEE_SUM_MAX_PPM;
@@ -479,7 +508,8 @@ pub fn from_design(r: &Row) -> Result<RowV2, V2Error> {
     out.n_ranges = n as u8;
     out.n_bands = nb as u8;
     out.flags = (r.platform_ms_bps > 0) as u8 * FLAG_PLATFORM_MS
-        | (r.floor_ms_bps > 0) as u8 * FLAG_FLOOR_MS;
+        | (r.floor_ms_bps > 0) as u8 * FLAG_FLOOR_MS
+        | (r.holder_ms_bps > 0) as u8 * FLAG_HOLDER_MS;
     out.phi_bps = r.phi_bps;
     out.wc_bps = r.wc_bps() as u16;
     out.psi_tail_bps = r.psi_t_bps;
@@ -487,6 +517,9 @@ pub fn from_design(r: &Row) -> Result<RowV2, V2Error> {
     out.team_slot_max_bps = r.team_slot_max_bps;
     out.platform_ms_bps = r.platform_ms_bps;
     out.floor_ms_bps = r.floor_ms_bps;
+    out.holder_ms_bps = r.holder_ms_bps;
+    out.ts_platform_ppm = r.ts_platform_ppm;
+    out.ts_floor_ppm = r.ts_floor_ppm;
     out.fee_ppm = DEFAULT_FEE_PPM;
     if let Some(c) = r.fee_curve {
         let from_usd = if c.from_usd == super::rows::FEE_FROM_GRAD { r.launch_cap } else { c.from_usd };
@@ -522,16 +555,45 @@ mod tests {
             assert_eq!(b.len(), ROW_LEN);
             assert_eq!(row_from_bytes(&b).unwrap(), r, "{}", d.name);
             assert_eq!(row_to_bytes(&row_from_bytes(&b).unwrap()), b);
-            assert_eq!((b[off::PAD_CK], b[off::PAD_CK + 1], get(&b, off::CK_TARGET_BPS, 2) as u16), (0, 0, d.ck_bps), "{}: the C + K target bytes", d.name);
+            assert_eq!((get(&b, off::HOLDER_MS, 2) as u16, if r.n_ranges >= 2 { get(&b, TS_PLATFORM_PPM_OFF, 2) as u16 } else { 0 }, get(&b, off::CK_TARGET_BPS, 2) as u16), (d.holder_ms_bps, r.ts_platform_ppm, d.ck_bps), "{}: the Holder share, Tail Stack rate and C + K target bytes", d.name);
             let ok = if s.genesis { spec_ok_genesis(&r) } else { spec_ok(&r) };
             assert_eq!(ok, Ok(()), "{}", d.name);
         });
     }
 
     #[test]
+    fn ts_platform_ppm_sits_in_range_0s_pad() {
+        let mut r = from_design(&rows::moonshot()).unwrap();
+        assert!(r.n_ranges >= 2);
+        r.ts_platform_ppm = 12_345;
+        let b = row_to_bytes(&r);
+        assert_eq!(get(&b, off::HOLDER_MS, 2) as u16, r.holder_ms_bps, "byte 72 is the Holder share (main), untouched");
+        assert_eq!(get(&b, TS_PLATFORM_PPM_OFF, 2), 12_345);
+        assert_eq!(TS_PLATFORM_PPM_OFF, 158);
+        assert_eq!(row_from_bytes(&b).unwrap().ts_platform_ppm, 12_345);
+        let mut o = r;
+        o.n_ranges = 1;
+        o.ts_floor_ppm = 777;
+        assert_eq!(bounds(&o), Err(MathError::RowBounds));
+        o.ts_platform_ppm = 0;
+        assert_eq!(row_from_bytes(&row_to_bytes(&o)).unwrap().ts_floor_ppm, 777);
+        o.ts_platform_ppm = 5;
+        let e = row_to_bytes(&o);
+        assert_eq!(get(&e, TS_PLATFORM_PPM_OFF, 2), 777);
+        assert_eq!(row_from_bytes(&e).unwrap().ts_platform_ppm, 0);
+        o.n_ranges = 0;
+        let z = row_from_bytes(&row_to_bytes(&o)).unwrap();
+        assert_eq!((z.ts_platform_ppm, z.ts_floor_ppm), (0, 0));
+        test_rows::each("byte 72", test_rows::shipped(), |s| {
+            let b = row_to_bytes(&from_design(&s.row).unwrap());
+            assert_eq!(u16::from_le_bytes([b[72], b[73]]), s.row.holder_ms_bps, "{}", s.row.name);
+        });
+    }
+
+    #[test]
     fn non_canonical_bytes_are_refused() {
         let b = row_to_bytes(&from_design(&rows::wagmi()).unwrap());
-        for (o, want) in [(off::VERSION, MathError::RowVersion), (off::PAD_CK, MathError::RowNonCanonical), (off::PAD_CK + 1, MathError::RowNonCanonical), (off::BANDS + 4 * BANDS_MAX - 1, MathError::RowNonCanonical), (ROW_GLOBALS + RANGE_PAD_OFF, MathError::RowNonCanonical), (ROW_GLOBALS + RANGE_ROW - 1, MathError::RowNonCanonical), (ROW_LEN - 1, MathError::RowNonCanonical)] {
+        for (o, want) in [(off::VERSION, MathError::RowVersion), (off::BANDS + 4 * BANDS_MAX - 1, MathError::RowNonCanonical), (ROW_GLOBALS + RANGE_ROW + RANGE_PAD_OFF, MathError::RowNonCanonical), (ROW_GLOBALS + 2 * RANGE_ROW - 1, MathError::RowNonCanonical), (ROW_LEN - 1, MathError::RowNonCanonical)] {
             let mut c = b;
             c[o] ^= 1;
             assert_eq!(row_from_bytes(&c), Err(want), "byte {o}");
@@ -543,13 +605,17 @@ mod tests {
 
     #[test]
     fn spec_ok_refuses_each_bound() {
-        let good = from_design(&rows::moonshot()).unwrap();
+        let mut good = from_design(&rows::moonshot()).unwrap();
+        good.holder_ms_bps = 0;
+        good.flags &= !FLAG_HOLDER_MS;
         let n = good.n_ranges as usize;
         let cases: Vec<(fn(&mut RowV2), MathError)> = vec![
             (|r| r.phi_bps = 9_901, MathError::RowBounds),
             (|r| r.fee_ppm[0] = 10_001, MathError::RowFees),
             (|r| r.fee_start_ppm[0] = 10_001, MathError::RowFees),
             (|r| r.fee_b_rel = r.fee_a_rel, MathError::RowFees),
+            (|r| r.ts_platform_ppm = TS_MS_MAX_PPM + 1, MathError::RowBounds),
+            (|r| r.ts_floor_ppm = TS_MS_MAX_PPM + 1, MathError::RowBounds),
             (|r| r.fee_a_rel = 0, MathError::RowFees),
             (|r| r.team_buy_rule = 1, MathError::RowTeam),
             (|r| r.flags = 0x10, MathError::RowFlags),
@@ -560,6 +626,9 @@ mod tests {
             (|r| r.ranges[2].sqrt_a_rel += 1, MathError::RowEdges),
             (|r| r.ranges[0].kind = KIND_CLIMB, MathError::RowEdges),
             (|r| r.ranges[1].ms_cap_ppm = MS_CAP_PPM_MAX + 1, MathError::RowBounds),
+            (|r| r.holder_ms_bps = 1_000, MathError::RowBounds),
+            (|r| r.flags |= FLAG_HOLDER_MS, MathError::RowBounds),
+            (|r| { r.holder_ms_bps = 8_001; r.flags |= FLAG_HOLDER_MS; }, MathError::RowBounds),
         ];
         for (i, (f, want)) in cases.into_iter().enumerate() {
             let mut r = good;

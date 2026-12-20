@@ -50,7 +50,7 @@ export type OneInchPoolV2 = {
   pairId: string;
 
   liquidityQuote: bigint;
-  graduated: boolean;
+  accumulating: boolean;
 };
 
 export class OneInchFloorAmmV2 {
@@ -112,7 +112,7 @@ export class OneInchFloorAmmV2 {
 
   pools(): OneInchPoolV2[] {
     return [...this.launches.entries()].map(([id, { meta, state }]) => ({
-      id, address: this.floorAmm, tokens: [toApiToken(meta.quote), meta.token], pairId: evmPairId(this.floorAmm, meta.id), liquidityQuote: dexLiquidityV2(state.book), graduated: state.book.graduated,
+      id, address: this.floorAmm, tokens: [toApiToken(meta.quote), meta.token], pairId: evmPairId(this.floorAmm, meta.id), liquidityQuote: dexLiquidityV2(state.book), accumulating: state.book.accumulating,
     }));
   }
 

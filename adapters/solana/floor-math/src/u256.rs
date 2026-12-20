@@ -170,7 +170,41 @@ impl U256 {
         self.hi == 0 && self.lo == 0
     }
 
+    #[inline]
     pub fn div_rem_u128(self, d: u128) -> (U256, u128) {
+        #[cfg(not(target_os = "solana"))]
+        return self.div_rem_u128_host(d);
+        #[cfg(target_os = "solana")]
+        return self.div_rem_u128_sbf(d);
+    }
+
+    #[cfg(not(target_os = "solana"))]
+    #[inline]
+    pub fn div_rem_u128_host(self, d: u128) -> (U256, u128) {
+        assert!(d != 0, "division by zero");
+        let (hi, lo) = (self.hi, self.lo);
+        if hi == 0 {
+            let q = lo / d;
+            return (U256::from_u128(q), lo - q * d);
+        }
+        if hi >= d {
+            return self.div_rem_u128_sbf(d);
+        }
+        if d >> 64 == 0 {
+            let v = d as u64;
+            let (q1, r1) = div_128_64_native(hi as u64, (lo >> 64) as u64, v);
+            let (q0, r0) = div_128_64_native(r1, lo as u64, v);
+            return (U256::from_u128(((q1 as u128) << 64) | q0 as u128), r0 as u128);
+        }
+        let s = ((d >> 64) as u64).leading_zeros();
+        let v = d << s;
+        let (nh, nl) = if s == 0 { (hi, lo) } else { ((hi << s) | (lo >> (128 - s)), lo << s) };
+        let (q1, r) = div_3by2(nh, (nl >> 64) as u64, v);
+        let (q0, r) = div_3by2(r, nl as u64, v);
+        (U256::from_u128(((q1 as u128) << 64) | q0 as u128), r >> s)
+    }
+
+    pub fn div_rem_u128_sbf(self, d: u128) -> (U256, u128) {
         assert!(d != 0, "division by zero");
         if self.hi == 0 && (self.lo | d) >> 64 == 0 {
             let (n, v) = (self.lo as u64, d as u64);
@@ -407,13 +441,50 @@ pub fn div_u128_by_u64(n: u128, d: u64) -> (u128, u64) {
     ((((q1 as u128) << 64) | q0 as u128), r0 >> s)
 }
 
+#[cfg(not(target_os = "solana"))]
+#[inline(always)]
+fn div_3by2(u: u128, u0: u64, v: u128) -> (u64, u128) {
+    let (u2, u1) = ((u >> 64) as u64, u as u64);
+    let (v1, v0) = ((v >> 64) as u64, v as u64);
+    let (mut q, mut rh) = if u2 >= v1 {
+        (u64::MAX, u1 as u128 + v1 as u128)
+    } else {
+        let (q, r) = div_128_64_native(u2, u1, v1);
+        (q, r as u128)
+    };
+    while rh >> 64 == 0 && q as u128 * v0 as u128 > ((rh << 64) | u0 as u128) {
+        q -= 1;
+        rh += v1 as u128;
+    }
+    let n = (u << 64) | u0 as u128;
+    (q, n.wrapping_sub((q as u128).wrapping_mul(v)))
+}
+
+#[cfg(not(target_os = "solana"))]
+#[inline(always)]
+fn div_128_64_native(u1: u64, u0: u64, v: u64) -> (u64, u64) {
+    debug_assert!(u1 < v);
+    #[cfg(target_arch = "x86_64")]
+    {
+        let (q, r): (u64, u64);
+        unsafe {
+            core::arch::asm!("div {v}", v = in(reg) v, inout("rax") u0 => q, inout("rdx") u1 => r, options(pure, nomem, nostack));
+        }
+        (q, r)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let n = ((u1 as u128) << 64) | u0 as u128;
+        let q = (n / v as u128) as u64;
+        (q, u0.wrapping_sub(q.wrapping_mul(v)))
+    }
+}
+
 #[inline(always)]
 pub fn div_128_64(u1: u64, u0: u64, v: u64) -> (u64, u64) {
     #[cfg(not(target_os = "solana"))]
     {
-        let n = ((u1 as u128) << 64) | u0 as u128;
-        let q = (n / v as u128) as u64;
-        return (q, u0.wrapping_sub(q.wrapping_mul(v)));
+        return div_128_64_native(u1, u0, v);
     }
     #[cfg(target_os = "solana")]
     return div_128_64_sbf(u1, u0, v);

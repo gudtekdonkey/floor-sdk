@@ -65,7 +65,7 @@ pub fn sell_rate_x64_with<M: Lg + ?Sized>(b: &Book, memo: &mut M) -> Result<u128
     price_x64(pt.sqrt, PPM.saturating_sub(sum(&pt.ppm)), Round::Down)
 }
 
-fn price_x64(s: Sqrt, m: u128, r: Round) -> Result<u128, MathError> {
+pub(crate) fn price_x64(s: Sqrt, m: u128, r: Round) -> Result<u128, MathError> {
     let w = shr_w(mul_w(U256::sqr_u128(s), m), 80, r);
     let q = div_w(w, PPM, r).ok_or(MathError::Overflow)?;
     w_u128([q.lo, q.hi, 0]).ok_or(MathError::Overflow)
@@ -106,9 +106,12 @@ fn sells_at(b: &Book, p: Sqrt) -> bool {
         || bands(b).any(|(lo, hi, j)| lo < hi && lo <= p && p < hi && b.band_tokens[j] > 0)
 }
 
+#[cfg(not(target_os = "solana"))]
 pub(crate) fn range_sells_at(b: &Book, p: Sqrt) -> bool {
     ranges(b).iter().any(|r| {
-        if r.is_flat() {
+        if p < r.sqrt_a || r.sqrt_b < p {
+            false
+        } else if r.is_flat() {
             r.sqrt_a == p && r.held() > 0
         } else {
             let lo = range_lo(b, r);

@@ -9,6 +9,8 @@ import {
 } from "./sqrt.ts";
 import type { Sqrt } from "./sqrt.ts";
 import type { Piece } from "./split.ts";
+import { TS_MAX, fill as tsFill, liveAt, nextEdgeAbove } from "./tail_stack.ts";
+import type { Overlay } from "./tail_stack.ts";
 
 export const RANGES_MAX = 48;
 
@@ -69,6 +71,10 @@ export interface Book {
 
   kpot: boolean;
 
+  kKept?: number;
+
+  bandC?: boolean[];
+
   kAtF: bigint;
 
   kFloorTokens: bigint;
@@ -77,14 +83,14 @@ export interface Book {
   feeStartPpm: number[];
   sqrtFeeA: Sqrt;
   sqrtFeeB: Sqrt;
-  graduated: boolean;
+  accumulating: boolean;
 
   ownFees?: boolean;
   nRanges: number;
   ranges: Range[];
 }
 
-export interface WalkUp { money: bigint; tokens: bigint; fromResale: bigint; fromFirst: bigint; steps: number; budgetHit: boolean; graduatedNow: boolean }
+export interface WalkUp { money: bigint; tokens: bigint; fromResale: bigint; fromFirst: bigint; steps: number; budgetHit: boolean; accumulatingNow: boolean }
 export interface WalkDown { tokens: bigint; money: bigint; fromF: bigint; fromK: bigint; fromC: bigint; steps: number; budgetHit: boolean }
 
 type Part = { t: "range"; i: number } | { t: "band"; i: number } | { t: "floor" };
@@ -131,13 +137,13 @@ export function emptyBook(sqrtP: Sqrt, feePpm: readonly number[]): Book {
   return {
     sqrtP, sqrtF: 0n, sqrtLMax: 0n, floor: 0n, floorTokens: 0n, nBands: 0, nC: 0,
     bandEdge: new Array(BIDS_MAX + 1).fill(0n), bandMoney: new Array(BIDS_MAX).fill(0n), bandTokens: new Array(BIDS_MAX).fill(0n),
-    bandF: new Array(BIDS_MAX).fill(0n), bandFClaim: new Array(BIDS_MAX).fill(0n), ckAtF: 0n, ckFloorTokens: 0n, kpot: true, kAtF: 0n, kFloorTokens: 0n, feePpm: [...feePpm], feeStartPpm: [0, 0, 0, 0, 0], sqrtFeeA: 0n, sqrtFeeB: 0n, graduated: false, nRanges: 0, ranges: Array.from({ length: RANGES_MAX }, emptyRange),
+    bandF: new Array(BIDS_MAX).fill(0n), bandFClaim: new Array(BIDS_MAX).fill(0n), ckAtF: 0n, ckFloorTokens: 0n, kpot: true, kAtF: 0n, kFloorTokens: 0n, feePpm: [...feePpm], feeStartPpm: [0, 0, 0, 0, 0], sqrtFeeA: 0n, sqrtFeeB: 0n, accumulating: false, nRanges: 0, ranges: Array.from({ length: RANGES_MAX }, emptyRange),
   };
 }
 
 export const feesNow = (b: Book): number[] => feesAt(b, b.sqrtP);
 
-export const feesAt = (b: Book, sqrtP: Sqrt): number[] => ratesAt(b.graduated, b.ownFees === true, b.feePpm, b.feeStartPpm, b.sqrtFeeA, b.sqrtFeeB, sqrtP);
+export const feesAt = (b: Book, sqrtP: Sqrt): number[] => ratesAt(b.accumulating, b.ownFees === true, b.feePpm, b.feeStartPpm, b.sqrtFeeA, b.sqrtFeeB, sqrtP);
 
 function charge(b: Book, acc: FeeAcc, q: bigint): void {
   if (q > 0n && !acc.add(q, feesAt(b, b.sqrtP))) fail("Overflow");
@@ -179,7 +185,11 @@ function cpDown(l: bigint, lo: Sqrt, p: Sqrt, rem: bigint, held: bigint): [bigin
   if (rem >= xFull) [p2, dx] = [lo, xFull & U64_MAX];
   else {
     p2 = max(ov(sqrtAfterTokens(l, p, rem)), lo);
-    if (p2 >= p) return [0n, 0n, p];
+    if (p2 >= p) {
+
+      const q = min(ov(flatMoneyForTokens(lo, rem, DOWN)), held);
+      return q === 0n ? [0n, 0n, p] : [rem, q, p];
+    }
     dx = min(ov(tokensBetween(l, p2, p, UP)), rem);
   }
   const q = min(ov(moneyBetween(l, p2, p, DOWN)), held);
@@ -255,19 +265,33 @@ export const ckMoney = (b: Book): bigint => sum(b.bandMoney, b.nBands) - sum(b.b
 
 export const ckHeld = (b: Book): bigint => sum(b.bandTokens, b.nBands) + b.ckFloorTokens;
 
+export const kKeptOf = (b: Book): number => b.kKept ?? 0;
+
+export const accelerated = (b: Book): boolean => b.accumulating && b.sqrtF === 0n;
+
+export const isK = (b: Book, j: number): boolean => j >= b.nC || (j < 32 && ((kKeptOf(b) >>> j) & 1) === 1);
+
 export const kSeg = (b: Book): number | null => (b.kpot && b.nBands === b.nC + 1 ? b.nC : null);
 
-export const cMoney = (b: Book): bigint => sum(b.bandMoney, b.nC) - sum(b.bandF, b.nC) + (b.ckAtF - b.kAtF);
+export const cMoney = (b: Book): bigint => {
+  let t = b.ckAtF - b.kAtF;
+  for (let i = 0; i < b.nC; i++) if (!isK(b, i)) t += b.bandMoney[i] - b.bandF[i];
+  return t;
+};
 
 export const kMoney = (b: Book): bigint => ckMoney(b) - cMoney(b);
 
-export const cHeld = (b: Book): bigint => sum(b.bandTokens, b.nC) + (b.ckFloorTokens - b.kFloorTokens);
+export const cHeld = (b: Book): bigint => {
+  let t = b.ckFloorTokens - b.kFloorTokens;
+  for (let i = 0; i < b.nC; i++) if (!isK(b, i)) t += b.bandTokens[i];
+  return t;
+};
 
 export const kHeld = (b: Book): bigint => ckHeld(b) - cHeld(b);
 
 export function kHolds(b: Book): boolean {
-  const k = kSeg(b);
-  return k !== null && (b.bandTokens[k] > 0n || b.bandFClaim[k] > 0n);
+  for (let i = 0; i < b.nBands; i++) if (isK(b, i) && (b.bandTokens[i] > 0n || b.bandFClaim[i] > 0n)) return true;
+  return false;
 }
 
 const bidMoneySum = (b: Book): bigint => b.floor + sum(b.bandMoney, b.nBands);
@@ -291,8 +315,13 @@ export function vaultV2(b: Book): bigint {
 }
 
 export function sqrtT0(b: Book): Sqrt {
-  for (let i = b.nRanges - 1; i >= 0; i--) if (b.ranges[i].kind === KIND_TAIL) return b.ranges[i].sqrtA;
-  return SQRT_TAIL_END;
+
+  let t = SQRT_TAIL_END;
+  let seen = false;
+  for (let i = b.nRanges - 1; i >= 0; i--) {
+    if (b.ranges[i].kind === KIND_TAIL) { t = b.ranges[i].sqrtA; seen = true; } else if (seen) break;
+  }
+  return t;
 }
 export function tokensHeld(b: Book): bigint {
   let t = b.floorTokens;
@@ -335,6 +364,10 @@ export function checkBook(b: Book): void {
   if (b.ckAtF > b.floor || b.ckFloorTokens > b.floorTokens) fail("Overflow");
   if (b.kAtF > b.ckAtF || b.kFloorTokens > b.ckFloorTokens) fail("Overflow");
   if (b.kpot && b.nBands > b.nC + 1) fail("SqrtRange");
+
+  if (b.kpot && !accelerated(b) && nb === b.nC + 1 && b.bandMoney[nb - 1] > 0n && b.bandEdge[nb - 1] > sqrtT0(b)) fail("SqrtRange");
+  if (kKeptOf(b) !== 0 && (!b.kpot || kKeptOf(b) >>> b.nC !== 0)) fail("SqrtRange");
+  for (let i = 0; i < b.nC; i++) if ((kKeptOf(b) >>> i) & 1 && (b.bandMoney[i] !== 0n || b.bandF[i] !== 0n)) fail("SqrtRange");
 }
 
 function flatUp(b: Book): FlatPart | null {
@@ -405,13 +438,13 @@ function nextDown(b: Book): Sqrt | null {
 }
 const lUp = (b: Book, pc: Part, hi: Sqrt): bigint => (pc.t === "range" ? ov(rangeLiquidity(b.ranges[pc.i])) : ov(liquidityForTokens(b.sqrtP, hi, tokensOf(b, pc))));
 
-function graduate(b: Book): void {
+function accumulate(b: Book): void {
   const r = b.ranges[0];
   b.floor = u128(b.floor + r.place);
   r.place = 0n;
   b.sqrtF = r.sqrtA;
   b.sqrtLMax = max(b.sqrtLMax, r.sqrtA);
-  b.graduated = true;
+  b.accumulating = true;
 }
 
 function floorRebuy(b: Book, take: bigint, cost: bigint): void {
@@ -458,6 +491,71 @@ function rangeUp(b: Book, i: number, l: bigint, hi: Sqrt, st: { rem: bigint }, w
   return true;
 }
 
+function tailTsUp(b: Book, i: number, l: bigint, hi: Sqrt, st: { rem: bigint }, w: WalkUp, acc: FeeAcc, u: Undo, o: Overlay): boolean {
+  const p = b.sqrtP;
+  const held = b.ranges[i].askLeft;
+  if (held === 0n || p >= hi || l === 0n) return false;
+  const live: boolean[] = [];
+  let lSum = l;
+  let parts = 1n;
+  let full: bigint | null = moneyBetween(l, p, hi, UP);
+  for (let k = 0; k < TS_MAX; k++) {
+    live.push(liveAt(o, k, p));
+    if (!live[k]) continue;
+    const lr = o.ranges[k].l;
+    lSum = u128(lSum + lr);
+    parts += 1n;
+    if (full !== null) {
+      const x = moneyBetween(lr, p, hi, UP);
+      full = x === null || full + x > U128_MAX ? null : full + x;
+    }
+  }
+  let p2: Sqrt;
+  if (full !== null && st.rem >= full) p2 = hi;
+  else {
+    if (st.rem <= parts) return false;
+    p2 = min(ov(sqrtAfterMoney(lSum, p, st.rem - parts)), hi);
+  }
+  if (p2 <= p) return false;
+  const dt = min(ov(tokensBetween(l, p, p2, DOWN)), held);
+  const qTail = ov(moneyBetween(l, p, p2, UP));
+  let tok = dt;
+  let q = qTail;
+  const fills: ReturnType<typeof tsFill>[] = [];
+  for (let k = 0; k < TS_MAX; k++) {
+    if (!live[k]) continue;
+    let f: ReturnType<typeof tsFill>;
+    try {
+      f = tsFill(o.ranges[k], p, p2);
+    } catch {
+      return fail("Overflow");
+    }
+    fills[k] = f;
+    tok += f[0].tokens;
+    q = u128(q + f[0].money);
+  }
+  if (tok === 0n && p2 < hi) return false;
+  if (q > st.rem) fail("Overflow");
+  const left = st.rem - q;
+  b.ranges[i].askLeft -= dt;
+  b.sqrtP = p2;
+  b.sqrtLMax = max(b.sqrtLMax, p2);
+  if (dt > 0n || qTail > 0n) u.buyFirst(i, p, p2, qTail, dt);
+  for (let k = 0; k < TS_MAX; k++) {
+    if (!live[k]) continue;
+    const [s, after] = fills[k];
+    o.ranges[k] = after;
+    o.sold[k].tokens = u64(o.sold[k].tokens + s.tokens);
+    o.sold[k].money = u128(o.sold[k].money + s.money);
+  }
+  st.rem = left;
+  w.money = u128(w.money + q);
+  w.tokens = u64(w.tokens + tok);
+  w.fromFirst += dt;
+  charge(b, acc, q);
+  return true;
+}
+
 export function nextAskSqrt(b: Book): Sqrt | null {
   const c: Book = { ...b };
   for (let i = 0; i <= 2 * (RANGES_MAX + BIDS_MAX + 2); i++) {
@@ -497,10 +595,10 @@ export function nextBidSqrt(b: Book): Sqrt | null {
 }
 
 export function walkUp(b: Book, budget: bigint): WalkUp {
-  return walkUpFrom(b, budget, { money: 0n, tokens: 0n, fromResale: 0n, fromFirst: 0n, steps: 0, budgetHit: false, graduatedNow: false }, new FeeAcc(feesNow(b)));
+  return walkUpFrom(b, budget, { money: 0n, tokens: 0n, fromResale: 0n, fromFirst: 0n, steps: 0, budgetHit: false, accumulatingNow: false }, new FeeAcc(feesNow(b)));
 }
 
-export function walkUpFrom(b: Book, budget: bigint, w0: WalkUp, acc: FeeAcc, maxSteps: number = MAX_WALK_STEPS, u: Undo = new Undo()): WalkUp {
+export function walkUpFrom(b: Book, budget: bigint, w0: WalkUp, acc: FeeAcc, maxSteps: number = MAX_WALK_STEPS, u: Undo = new Undo(), tsOv?: Overlay): WalkUp {
   const st = { rem: budget };
   const w: WalkUp = { ...w0, budgetHit: false };
   while (st.rem > 0n) {
@@ -533,9 +631,9 @@ export function walkUpFrom(b: Book, budget: bigint, w0: WalkUp, acc: FeeAcc, max
         w.fromFirst += take - tb;
         if (bonding) {
           r.place = u128(r.place + cost);
-          if (rangeHeld(r) === 0n && !b.graduated) {
-            graduate(b);
-            w.graduatedNow = true;
+          if (rangeHeld(r) === 0n && !b.accumulating) {
+            accumulate(b);
+            w.accumulatingNow = true;
           }
         } else {
 
@@ -548,9 +646,21 @@ export function walkUpFrom(b: Book, budget: bigint, w0: WalkUp, acc: FeeAcc, max
     }
     const pc = cpPieceUp(b);
     if (pc) {
-      const [, hi] = cpEdges(b, pc);
+      let [, hi] = cpEdges(b, pc);
       const l = lUp(b, pc, hi);
       const p = b.sqrtP;
+
+      if (pc.t === "range" && tsOv !== undefined && b.ranges[pc.i].kind === KIND_TAIL) {
+        const e = nextEdgeAbove(tsOv, p);
+        if (e !== null && e < hi) hi = e;
+        if (Array.from({ length: TS_MAX }, (_, k) => k).some((k) => liveAt(tsOv, k, p))) {
+          u.touch(pc.i);
+          const mv = tailTsUp(b, pc.i, l, hi, st, w, acc, u, tsOv);
+          if (b.sqrtP === hi) continue;
+          if (!mv || st.rem === 0n || tokensOf(b, pc) > 0n) break;
+          continue;
+        }
+      }
       let moved: boolean;
       if (pc.t === "range") {
         u.touch(pc.i);
@@ -661,8 +771,8 @@ export function walkDownAcc(b: Book, tokens: bigint, acc: FeeAcc, u: Undo = new 
       b.bandFClaim[j] = u128(b.bandFClaim[j] + dF);
       b.bandMoney[j] -= q;
       b.bandTokens[j] = u64(b.bandTokens[j] + dx);
-      if (j < b.nC) w.fromC += q;
-      else w.fromK += q;
+      if (isK(b, j)) w.fromK += q;
+      else w.fromC += q;
       b.sqrtP = p2;
       rem -= dx;
       w.tokens += dx; w.money += q;
@@ -672,7 +782,7 @@ export function walkDownAcc(b: Book, tokens: bigint, acc: FeeAcc, u: Undo = new 
         b.floor = u128(b.floor + b.bandMoney[j]);
         b.ckAtF = u128(b.ckAtF + b.bandMoney[j] - b.bandF[j]);
 
-        if (kSeg(b) === j) b.kAtF = u128(b.kAtF + b.bandMoney[j] - b.bandF[j]);
+        if (b.kpot && isK(b, j)) b.kAtF = u128(b.kAtF + b.bandMoney[j] - b.bandF[j]);
         b.bandMoney[j] = 0n;
         b.bandF[j] = 0n;
       }

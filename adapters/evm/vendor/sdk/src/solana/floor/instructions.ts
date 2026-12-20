@@ -8,7 +8,7 @@ import {
   genesisVaultFloor, genesisVaultUsdc, launchPda, metadataPda, ogCountPda, ogUserPda, presetPda, quoteEntryPda, teamSlotPda, traderLinkPda,
 } from "./program.ts";
 import { Writer } from "./borsh.ts";
-import { CLAIM_BITS, CLAIM_KNOWN_MASKS, CLAIM_RESERVED, CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_RESERVED_HOLDER, CLAIM_EXTRA, CLAIM_TEAM_BUY, CLAIM_SHARE_BOUGHT } from "../../generated/index.ts";
+import { CLAIM_KNOWN_MASKS, CLAIM_RESERVED, CLAIM_CREATOR, CLAIM_CREATOR_REF, CLAIM_TEAM_SLOT, CLAIM_TRADER_REF, CLAIM_RESERVED_HOLDER, CLAIM_EXTRA, CLAIM_TEAM_BUY, CLAIM_SHARE_BOUGHT } from "../../generated/index.ts";
 import { launchMintPda } from "./mint.ts";
 
 export type { Ctx } from "../../v2/solana.ts";
@@ -31,6 +31,15 @@ export function initializeConfigInstruction(p: { upgradeAuthority: string; confi
 export function transferAuthorityInstruction(p: { authority: string; config: string; newAuthority: string } & Ctx): Instruction {
   return ix("transfer_authority", [RS(p.authority), W(p.config)], (w) => w.pubkey(p.newAuthority), p);
 }
+
+export function relayBookInstruction(p: { payer: string; launch: string } & Ctx): Instruction {
+
+  return { programAddress: pid(p), accounts: [RS(p.payer), W(p.launch)], data: new Writer().bytes(instructionDiscriminator("relay_book")).done() };
+}
+
+export function growLaunchV2Instruction(p: { payer: string; launch: string } & Ctx): Instruction {
+  return { programAddress: pid(p), accounts: [WS(p.payer), W(p.launch), R(SYSTEM_PROGRAM_ID)], data: new Writer().bytes(instructionDiscriminator("grow_launch_v2")).done() };
+}
 export function acceptAuthorityInstruction(p: { signer: string; config: string } & Ctx): Instruction {
   return ix("accept_authority", [RS(p.signer), W(p.config)], none, p);
 }
@@ -50,6 +59,15 @@ export function setQuotePriceInstruction(p: { priceUpdater: string; config: stri
 }
 export function setTimelockInstruction(p: { signer: string; config: string; timelock: string } & Ctx): Instruction {
   return ix("set_timelock", [RS(p.signer), W(p.config)], (w) => w.pubkey(p.timelock), p);
+}
+
+export function setRecycleInstruction(p: { authority: string; config: string; on: boolean } & Ctx): Instruction {
+  return ix("set_recycle", [RS(p.authority), W(p.config)], (w) => w.bool(p.on), p);
+}
+
+export function syncRecycleInstruction(p: { config: string; launches: string[] } & Ctx): Instruction {
+  const data = new Writer().bytes(instructionDiscriminator("sync_recycle")).done();
+  return { programAddress: pid(p), accounts: [R(p.config), ...p.launches.map((l) => W(l))], data };
 }
 
 export function setCreatePausedInstruction(p: { authority: string; config: string; paused: boolean } & Ctx): Instruction {
@@ -144,7 +162,7 @@ export function createMintAccounts(p: { creator: string; quoteMint: string; quot
   const nonce = p.args.mintNonce;
   if (typeof nonce !== "bigint") throw new RangeError("args.mintNonce (a u64 bigint) is required: the mint is the PDA [\"mint\", creator, mintNonce LE]");
   const baseMint = launchMintPda(p.creator, nonce, pid(p))[0];
-  if (p.baseMint !== undefined && p.baseMint !== baseMint) throw new RangeError(`baseMint ${p.baseMint} is not the creator's mint PDA for nonce ${nonce} (${baseMint})`);
+  if (p.baseMint !== undefined && p.baseMint !== baseMint) throw new RangeError(`baseMint ${p.baseMint} is not the Deployer's mint PDA for nonce ${nonce} (${baseMint})`);
   const launch = p.launch ?? launchPda(baseMint, pid(p))[0];
   return {
     mintNonce: nonce,
@@ -193,8 +211,20 @@ interface TeamSlotPayment {
 const slotPay = (a: TeamSlotPayment): AccountMeta[] => [WS(a.payer), W(a.launch), W(a.teamSlot), R(a.quoteMint), W(a.payerQuote), W(a.quoteVault), R(a.quoteTokenProgram), R(a.baseMint)];
 export const TEAM_SLOT_WALLET = 0;
 export const TEAM_SLOT_PENDING_HANDLE = 1;
-export function teamSlotAddInstruction(p: TeamSlotPayment & { key: string; kind: number; amount: bigint; payNow: boolean } & Ctx): Instruction {
-  return ix("team_slot_add", slotPay(p), (w) => w.pubkey(p.key).u8(p.kind).u64(p.amount).bool(p.payNow), p);
+
+export function teamSlotAddInstruction(p: TeamSlotPayment & { key: string; kind: number; amount: bigint; payNow: boolean;  answerBy?: bigint; prefix?: AccountMeta[]; rest?: AccountMeta[] } & Ctx): Instruction {
+  return withRest(ix("team_slot_add", slotPay(p), (w) => { w.pubkey(p.key).u8(p.kind).u64(p.amount).bool(p.payNow); return p.answerBy === undefined ? w : w.uint(BigInt.asUintN(64, p.answerBy), 8); }, p), [...(p.prefix ?? []), ...(p.rest ?? [])]);
+}
+
+export function teamSlotAddDealInstruction(p: { creator: string; launch: string; teamSlot: string; config: string; key: string; kind: number; amount: bigint; dealFeeBps: number;  answerBy?: bigint; prefix?: AccountMeta[]; rest?: AccountMeta[] } & Ctx): Instruction {
+  if (!Number.isInteger(p.dealFeeBps) || p.dealFeeBps < 0 || p.dealFeeBps > 0xffff) throw new RangeError("team_slot_add_deal: deal_fee_bps is a u16");
+  const i = ix("team_slot_add_deal", [RS(p.creator), W(p.launch), W(p.teamSlot), R(p.config)], (w) => { w.pubkey(p.key).u8(p.kind).u64(p.amount).u16(p.dealFeeBps); return p.answerBy === undefined ? w : w.uint(BigInt.asUintN(64, p.answerBy), 8); }, p);
+  return withRest(i, [...(p.prefix ?? []), ...(p.rest ?? [])]);
+}
+
+export function setDealFeeCapInstruction(p: { authority: string; config: string; capBps: number } & Ctx): Instruction {
+  if (!Number.isInteger(p.capBps) || p.capBps < 0 || p.capBps > 5000) throw new RangeError("set_deal_fee_cap: cap_bps in 0..=5000");
+  return ix("set_deal_fee_cap", [RS(p.authority), W(p.config)], (w) => w.u16(p.capBps), p);
 }
 
 export function bindHandleInstruction(p: { referralAuthority: string; config: string; launch: string; teamSlot: string; index: number; handle: Uint8Array; wallet: string } & Ctx): Instruction {

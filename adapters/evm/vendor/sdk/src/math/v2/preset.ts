@@ -15,6 +15,12 @@ export const ROW_VERSION = 2;
 export const MS_CAP_OFF = 42;
 export const RANGE_PAD_OFF = 46;
 
+export const TS_FLOOR_PPM_OFF = RANGE_PAD_OFF;
+
+export const TS_PLATFORM_PPM_OFF = ROW_GLOBALS + RANGE_PAD_OFF;
+
+export const TS_MS_MAX_PPM = 60_000;
+
 export const OFF = {
   VERSION: 0,
   MS_CLASS: 1,
@@ -33,7 +39,8 @@ export const OFF = {
   BANDS: 40,
   RAISE_USD_CENTS: 56,
   LAUNCH_CAP_USD_CENTS: 64,
-  PAD_CK: 72,
+
+  HOLDER_MS: 72,
   CK_TARGET_BPS: 74,
   FEE_START: 76,
   FEE_A: 96,
@@ -72,9 +79,14 @@ export interface RowV2 {
 
   ckTargetBps: number;
 
+  holderMsBps: number;
+
   feeStartPpm: number[];
   feeARel: bigint;
   feeBRel: bigint;
+
+  tsPlatformPpm: number;
+  tsFloorPpm: number;
   ranges: RangeRowV2[];
 }
 
@@ -91,7 +103,6 @@ export function decodeRowV2(b: Uint8Array): RowV2 {
   const nb = b[OFF.N_BANDS];
   if (n > RANGES_MAX) throw new AccountDecodeError(`RowV2: ${n} ranges`);
   if (nb > MAX_BANDS) throw new AccountDecodeError(`RowV2: ${nb} bands`);
-  if (b[OFF.PAD_CK] !== 0 || b[OFF.PAD_CK + 1] !== 0) throw new AccountDecodeError("RowV2: pad not zero");
   if (b.subarray(OFF.BANDS + 4 * nb, OFF.BANDS + 4 * MAX_BANDS).some((x) => x !== 0)) throw new AccountDecodeError("RowV2: a band past n_bands not zero");
   const ranges: RangeRowV2[] = [];
   for (let i = 0; i < RANGES_MAX; i++) {
@@ -100,7 +111,8 @@ export function decodeRowV2(b: Uint8Array): RowV2 {
       if (b.subarray(o, o + RANGE_ROW).some((x) => x !== 0)) throw new AccountDecodeError(`RowV2: unused range ${i} not zero`);
       continue;
     }
-    if (b.subarray(o + RANGE_PAD_OFF, o + RANGE_ROW).some((x) => x !== 0)) throw new AccountDecodeError(`RowV2: range ${i} pad not zero`);
+
+    if (i + 1 !== n && !(i === 0 && n >= 2) && b.subarray(o + RANGE_PAD_OFF, o + RANGE_ROW).some((x) => x !== 0)) throw new AccountDecodeError(`RowV2: range ${i} pad not zero`);
     ranges.push({
       sqrtARel: u128At(v, o),
       sqrtBRel: u128At(v, o + 16),
@@ -131,14 +143,17 @@ export function decodeRowV2(b: Uint8Array): RowV2 {
     raiseUsdCents: u64(OFF.RAISE_USD_CENTS),
     launchCapUsdCents: u64(OFF.LAUNCH_CAP_USD_CENTS),
     ckTargetBps: u16(OFF.CK_TARGET_BPS),
+    holderMsBps: u16(OFF.HOLDER_MS),
     feeStartPpm: legs(OFF.FEE_START),
     feeARel: u64(OFF.FEE_A),
     feeBRel: u64(OFF.FEE_B),
+    tsPlatformPpm: n >= 2 ? u16(TS_PLATFORM_PPM_OFF) : 0,
+    tsFloorPpm: n > 0 ? u16(ROW_GLOBALS + (n - 1) * RANGE_ROW + TS_FLOOR_PPM_OFF) : 0,
     ranges,
   };
 }
 
-export function encodeRowV2(r: Omit<RowV2, "nBands" | "ckTargetBps" | "feeStartPpm" | "feeARel" | "feeBRel"> & Partial<RowV2>): Uint8Array {
+export function encodeRowV2(r: Omit<RowV2, "nBands" | "ckTargetBps" | "feeStartPpm" | "feeARel" | "feeBRel" | "holderMsBps" | "tsPlatformPpm" | "tsFloorPpm"> & Partial<RowV2>): Uint8Array {
   if (r.ranges.length > RANGES_MAX) throw new RangeError(`${r.ranges.length} ranges > ${RANGES_MAX}`);
   if (r.bands.length > MAX_BANDS) throw new RangeError(`${r.bands.length} bands > ${MAX_BANDS}`);
   const b = new Uint8Array(ROW_LEN);
@@ -171,6 +186,7 @@ export function encodeRowV2(r: Omit<RowV2, "nBands" | "ckTargetBps" | "feeStartP
   u64(OFF.RAISE_USD_CENTS, r.raiseUsdCents);
   u64(OFF.LAUNCH_CAP_USD_CENTS, r.launchCapUsdCents);
   u16(OFF.CK_TARGET_BPS, r.ckTargetBps ?? 0);
+  u16(OFF.HOLDER_MS, r.holderMsBps ?? 0);
   (r.feeStartPpm ?? [0, 0, 0, 0, 0]).forEach((x, i) => u32(OFF.FEE_START + 4 * i, x));
   u64(OFF.FEE_A, r.feeARel ?? 0n);
   u64(OFF.FEE_B, r.feeBRel ?? 0n);
@@ -185,5 +201,10 @@ export function encodeRowV2(r: Omit<RowV2, "nBands" | "ckTargetBps" | "feeStartP
     b[o + 41] = g.class;
     u32(o + MS_CAP_OFF, g.msCapPpm ?? 0);
   });
+
+  const n = r.ranges.length;
+  if (n >= 2) u16(TS_PLATFORM_PPM_OFF, r.tsPlatformPpm ?? 0);
+  else if (r.tsPlatformPpm) throw new RangeError(`tsPlatformPpm on a row of ${n} range(s)`);
+  if (n > 0) u16(ROW_GLOBALS + (n - 1) * RANGE_ROW + TS_FLOOR_PPM_OFF, r.tsFloorPpm ?? 0);
   return b;
 }

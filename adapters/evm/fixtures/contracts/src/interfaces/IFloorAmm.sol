@@ -47,7 +47,7 @@ interface IFloorAmm is IRegistries {
         uint256 spent;
         uint256 refund;
         uint256 priceAfterX64;
-        bool graduatedNow;
+        bool accumulatingNow;
         bool endedNow;
 
         bool budgetHit;
@@ -71,7 +71,7 @@ interface IFloorAmm is IRegistries {
         uint8 presetId;
         uint32 presetVersion;
         bytes32 presetHash;
-        bool graduated;
+        bool accumulating;
         uint64 createdAt;
         uint64 createdBlock;
         uint64 creatorUnlockAt;
@@ -418,6 +418,35 @@ interface IFloorAmm is IRegistries {
 
 
 
+
+    function buyFor(uint256 launchId, uint256 amountIn, uint256 minTokensOut, address to, uint256 deadline, address trader)
+        external
+        payable
+        returns (BuyResult memory r);
+
+
+    function buyFromBalanceFor(
+        uint256 launchId,
+        uint256 minTokensOut,
+        address to,
+        address refundTo,
+        uint256 deadline,
+        address trader
+    ) external returns (BuyResult memory r);
+
+
+    function sellFromBalanceFor(uint256 launchId, uint256 minQuoteOut, address to, uint256 deadline, address trader)
+        external
+        returns (uint256 quoteOut);
+
+
+
+    function routerDeployer() external view returns (address);
+
+
+
+
+
     function unlockCreatorBuy(uint256 launchId) external returns (uint256 tokens);
 
 
@@ -425,8 +454,6 @@ interface IFloorAmm is IRegistries {
 
 
 
-
-    function teamSlotAdd(uint256 launchId, bytes32 key, uint8 kind, uint256 amount, bool payNow) external payable;
 
 
 
@@ -511,6 +538,11 @@ interface IFloorAmm is IRegistries {
 
     function launchOf(address token) external view returns (uint256 launchId);
     function launchState(uint256 launchId) external view returns (LaunchView memory);
+
+
+
+
+    function launchPricesE36(uint256 launchId) external view returns (uint256 p0E36, uint256 priceE36, uint256 floorE36);
 
 
     function quoteBuy(uint256 launchId, uint256 amountIn, address to) external view returns (BuyResult memory r);
@@ -606,4 +638,653 @@ interface IFloorAmm is IRegistries {
         external
         view
         returns (uint256 claimable, uint256 boughtOwed, uint64 lastDay);
+
+
+
+
+
+
+
+    event DealFeePaid(uint256 indexed launchId, uint8 place, address indexed member, uint256 owed, uint256 fee);
+
+
+
+    event PlatformCredited(uint256 indexed launchId, address indexed payer, address quote, uint256 amount, bytes32 memo);
+
+
+
+    event TeamSlotDealFee(uint256 indexed launchId, uint8 index, bytes32 key, uint16 dealFeeBps);
+
+
+    event DealFeeCapSet(uint16 capBps);
+
+
+    error DealFeeOverCap();
+
+    error DealFeeFixed();
+
+
+
+
+
+
+    function creditPlatform(uint256 launchId, uint256 amount, bytes32 memo) external payable;
+
+
+    function setDealFeeCap(uint16 capBps) external;
+
+
+    function dealFeeCapBps() external view returns (uint16);
+
+
+
+
+
+
+
+    struct DealEscrowView {
+        uint256 launchId;
+        address launcher;
+        address kol;
+        address asset;
+        bool isToken;
+        uint8 n;
+        uint8 released;
+        bool refunded;
+        uint16 feeBps;
+        int64 expiry;
+        bytes32 ref32;
+        uint256[8] targets;
+        uint256[8] amounts;
+        int64[8] armedAt;
+        uint64[8] armedBlock;
+
+        uint8 cancel;
+    }
+
+
+
+    event DealEscrowOpened(uint256 indexed launchId, bytes32 indexed escrow, address launcher, address indexed kol, bytes32 ref32, address asset, bool isToken, uint256[] targets, uint256[] amounts, uint256 total, int64 expiry);
+
+    event DealEscrowArmed(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8 step, uint256 marketCap, int64 armedAt, uint64 armedBlock);
+
+
+    event DealEscrowReleased(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8 step, address indexed kol, uint256 amount, uint256 fee, uint256 marketCap);
+
+    event DealEscrowRefunded(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, address launcher, uint256 amount);
+
+
+    event DealEscrowCancelAgreed(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, address by, uint8 party, uint8 agreed);
+
+    event DealEscrowCancelled(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, address launcher, uint256 amount);
+
+
+    error DealEscrowSteps();
+
+    error DealEscrowExpiry();
+
+    error DealEscrowTarget();
+
+    error DealEscrowNotArmed();
+
+    error DealEscrowTooSoon();
+
+    error DealEscrowDone();
+
+    error DealEscrowExpired();
+
+    error DealEscrowNotExpired();
+
+    error DealEscrowFunding();
+
+    error DealEscrowNotParty();
+
+
+
+
+
+    function dealEscrowRefund(bytes32 escrow) external;
+
+
+    function dealEscrowCancel(bytes32 escrow) external;
+
+    function dealEscrowOf(bytes32 escrow) external view returns (DealEscrowView memory);
+
+    function dealEscrowMarketCap(uint256 launchId) external view returns (uint256);
+
+
+
+
+
+
+
+
+
+    struct DealTermsV3 {
+        uint8[] kinds;
+        uint256[] targets;
+        uint256[] amounts;
+        uint8 proofMask;
+        address agency;
+        uint16 agencyBps;
+        int64 expiry;
+    }
+
+
+    struct DealEscrowV3View {
+        uint8 version;
+        uint8[8] kinds;
+        uint8[8] proof;
+        int64[8] proofEnds;
+        bytes32[8] proofHash;
+        address agency;
+        uint16 agencyBps;
+        uint256 volAtLock;
+
+        uint256 volumeNow;
+    }
+
+
+    event DealEscrowTermsV3(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8[] kinds, uint8 proofMask, address agency, uint16 agencyBps, uint256 volAtLock);
+
+
+    event DealEscrowSplit(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8 step, uint8 kind, address indexed kol, uint256 kolPart, address agency, uint256 agencyPart, address[3] tiers, uint256[3] refs, uint256 feeRest);
+
+    event DealEscrowProofSubmitted(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8 step, bytes32 proofHash, uint8 state, int64 windowEnds);
+
+    event DealEscrowProofObjected(uint256 indexed launchId, bytes32 indexed escrow, bytes32 ref32, uint8 step);
+
+
+    error DealEscrowAgency();
+
+    error DealEscrowProofNotRequired();
+
+    error DealEscrowProofState();
+
+    error DealEscrowWindowClosed();
+
+    error DealEscrowNoObjectionLeft();
+
+    error DealEscrowNotProven();
+
+    error DealEscrowVersion();
+
+
+
+    function dealEscrowOpenV3(uint256 launchId, address kol, bytes32 ref32, bool assetIsToken, DealTermsV3 calldata t) external payable returns (bytes32 id);
+
+    function dealEscrowArmV3(bytes32 id, uint8 step) external;
+
+
+
+    function dealEscrowReleaseV3(bytes32 id, uint8 step) external;
+
+    function dealEscrowSubmitProof(bytes32 id, uint8 step, bytes32 proofHash) external;
+
+    function dealEscrowObject(bytes32 id, uint8 step) external;
+
+    function refVolume(uint256 launchId, address referrer) external view returns (uint256);
+
+    function dealEscrowV3Of(bytes32 escrow) external view returns (DealEscrowV3View memory);
+
+
+
+
+
+    event TeamSlotAgency(uint256 indexed launchId, uint8 index, bytes32 key, address agency, uint16 agencyBps);
+
+
+    event TeamSlotAgencyPaid(uint256 indexed launchId, uint8 place, address indexed member, address indexed agency, uint256 agencyPart);
+
+
+
+
+
+
+
+
+    function teamSlotAddDealV3(uint256 launchId, bytes32 key, uint8 kind, uint256 amount, uint16 dealFeeBps, address agency, uint16 agencyBps) external payable;
+
+    function teamSlotAgencyOf(uint256 launchId, uint8 place) external view returns (address agency, uint16 agencyBps);
+
+
+
+
+
+
+    struct OfficePositionView {
+        uint256 launchId;
+        address buyer;
+        uint256 tokens;
+        uint256 cost;
+    }
+
+
+    struct OfficeView {
+        bool opened;
+        address controller;
+        address pendingController;
+        address quote;
+        uint256 cash;
+        uint256 unitsTotal;
+        uint16 shareSum;
+        uint16 cap;
+        bool mergeable;
+        bool merged;
+        bytes32 mergeWith;
+        address mergeController;
+        bytes32 mergedFrom;
+        address[] members;
+        OfficePositionView[] positions;
+
+        bytes32 merging;
+    }
+
+    event OfficeOpened(bytes32 indexed officeId, address indexed controller, address quote);
+    event OfficeMemberAdded(bytes32 indexed officeId, address indexed member);
+
+
+    event OfficeMemberLeft(
+        bytes32 indexed officeId, address indexed member, bool byController, uint256 units, uint256 cashOut, uint256[] launchIds, uint256[] tokensOut
+    );
+    event OfficeDeposit(bytes32 indexed officeId, address indexed member, uint256 amount, uint256 units, uint256 valueBefore, uint256 unitsTotal);
+    event OfficeShareSet(bytes32 indexed officeId, address indexed member, uint16 shareBps, uint16 shareSum);
+    event OfficeBuy(bytes32 indexed officeId, address indexed buyer, uint256 indexed launchId, uint256 gross, uint256 tokens, uint256 refund);
+    event OfficeSell(
+        bytes32 indexed officeId, address indexed seller, address buyer, uint256 indexed launchId, uint256 tokens, uint256 out, uint256 unfilled
+    );
+    event OfficeControllerProposed(bytes32 indexed officeId, address indexed member);
+    event OfficeControllerSet(bytes32 indexed officeId, address indexed controller);
+    event OfficeMergeProposed(bytes32 indexed officeId, bytes32 indexed other, address newController);
+    event OfficeMergeCancelled(bytes32 indexed officeId);
+    event OfficeMerged(
+        bytes32 indexed officeId, bytes32 indexed other, address newController, uint256 unitsFrom, uint256 unitsTo, uint256 valueFrom, uint256 valueTo
+    );
+
+    event OfficePayoutOwed(bytes32 indexed officeId, address indexed member, uint256 amount);
+
+
+    event OfficeMergeStarted(
+        bytes32 indexed officeId, bytes32 indexed other, address newController, uint256 unitsFrom, uint256 valueFrom, uint256 valueTo, uint16 members
+    );
+
+    event OfficeMergeStep(bytes32 indexed officeId, bytes32 indexed other, uint16 moved, uint16 left, uint256 unitsTo);
+
+
+    error OfficeNotMember();
+    error OfficeNotController();
+    error OfficeFull();
+    error OfficeAlreadyMember();
+
+    error NotPendingHandle();
+    error OfficeShareSum();
+    error OfficeOverShare();
+    error OfficeNoCash();
+    error OfficePositions();
+    error OfficeZeroAmount();
+    error OfficeZeroUnits();
+    error OfficeZeroValue();
+    error OfficeNotHeld();
+    error OfficeMergeSize();
+    error OfficeNotMergeable();
+    error OfficeMergeMismatch();
+    error OfficeNotSeller();
+    error OfficeWrongQuote();
+    error OfficeControllerLeaves();
+
+    error OfficeSlippage();
+    error OfficeOverflow();
+    error OfficeExists();
+
+    error OfficeMergeLocked();
+
+    error OfficeNoMerge();
+
+    error NotRouter();
+
+    function officeOpen(bytes32 officeId, address quote) external;
+    function officeAddMember(bytes32 officeId, address member) external;
+    function officeRemoveMember(bytes32 officeId, address member) external;
+    function officeLeave(bytes32 officeId) external;
+    function officeDeposit(bytes32 officeId, uint256 amount) external payable;
+    function officeSetShare(bytes32 officeId, address member, uint16 shareBps) external;
+    function officeBuy(bytes32 officeId, uint256 launchId, uint256 gross, uint256 minTokens) external;
+    function officeSell(bytes32 officeId, uint256 launchId, address buyer, uint256 tokens, uint256 minOut) external;
+    function officeProposeController(bytes32 officeId, address member) external;
+    function officeAcceptController(bytes32 officeId) external;
+    function officeProposeMerge(bytes32 officeId, bytes32 other, address newController) external;
+    function officeAcceptMerge(bytes32 officeId, bytes32 other, address newController) external;
+    function officeCancelMerge(bytes32 officeId) external;
+
+
+    function officeMergeStep(bytes32 officeId) external;
+
+
+
+    function officeProposeMergeInto(bytes32 officeId, bytes32 other, address newController) external;
+
+
+    function officeMergeAbsentB(bytes32 officeId, bytes32 other) external;
+
+
+    function officeMergeAbsentA(bytes32 officeId, bytes32 other) external;
+    function officeOf(bytes32 officeId) external view returns (OfficeView memory);
+    function officeMemberOf(bytes32 officeId, address member) external view returns (uint256 units, uint16 shareBps);
+    function officeValue(bytes32 officeId) external view returns (uint256 V);
+
+
+
+
+
+
+
+
+
+
+
+
+    struct AgencyTerms {
+        uint8[] kinds;
+        uint256[] targets;
+        uint256[] amounts;
+        uint8 proofMask;
+        uint16 agencyBps;
+        bytes32 requiredHash;
+        uint8 nRequired;
+        int64 expiry;
+    }
+
+
+
+
+
+    struct AgencyDealView {
+        uint256 launchId;
+        address launcher;
+        address agency;
+        address asset;
+        bool isToken;
+        uint8 n;
+        uint8 released;
+        uint8 status;
+        uint8 end;
+        uint8 cancel;
+        uint16 feeBps;
+        uint16 agencyBps;
+        uint8 nKols;
+        uint8 nRequired;
+        uint16 requiredMask;
+        int64 expiry;
+        int64 lockedAt;
+        bytes32 ref32;
+        bytes32 requiredHash;
+        uint256[8] targets;
+        uint256[8] amounts;
+        uint8[8] kinds;
+        int64[8] armedAt;
+        uint8[8] proof;
+        int64[8] proofEnds;
+        bytes32[8] proofHash;
+        uint256 volAtLock;
+        address[10] kols;
+        uint16[10] kolBps;
+        uint8 state;
+    }
+
+
+    event AgencyDealOpened(uint256 indexed launchId, bytes32 indexed deal, address indexed launcher, address agency, bytes32 ref32, address asset, bool isToken, uint8 n, uint256[8] targets, uint256[8] amounts, uint256 total, int64 expiry);
+
+    event AgencyDealTerms(uint256 indexed launchId, bytes32 indexed deal, uint8[8] kinds, uint8 proofMask, uint16 agencyBps, uint16 feeBps, bytes32 requiredHash, uint8 nRequired);
+
+    event AgencyDealRoster(uint256 indexed launchId, bytes32 indexed deal, uint8 nKols, address[10] kols, uint16[10] kolBps, uint16 requiredMask, int64 lockedAt, uint256 volAtLock);
+
+    event AgencyDealArmed(uint256 indexed launchId, bytes32 indexed deal, uint8 step, uint256 value, int64 armedAt);
+
+
+    event AgencyDealReleased(uint256 indexed launchId, bytes32 indexed deal, uint8 step, uint8 kind, uint256 amount, uint256 fee, address[3] tiers, uint256[3] refs, uint256 feeRest, uint256 agencyTotal, uint256[10] parts, uint256 dust, uint256 value);
+
+
+    event AgencyDealPaid(uint256 indexed launchId, bytes32 indexed deal, uint8 place, address indexed payee, uint256 amount, bool owed);
+
+    event AgencyDealProof(uint256 indexed launchId, bytes32 indexed deal, uint8 step, uint8 state, address by, bytes32 proofHash, int64 ends);
+
+    event AgencyDealCancel(uint256 indexed launchId, bytes32 indexed deal, uint8 by, uint8 agreed);
+
+    event AgencyDealEnded(uint256 indexed launchId, bytes32 indexed deal, uint8 end, uint256 back);
+
+    event AgencyDealLeft(uint256 indexed launchId, bytes32 indexed deal, uint8 place, address kol, uint16[10] kolBps);
+
+
+
+
+    error AgencyRoster();
+
+    error AgencyState();
+
+    error AgencyRequired();
+
+
+    error AgencyGas();
+
+
+
+    function agencyDealOpen(uint256 launchId, address agency, bytes32 ref32, bool assetIsToken, AgencyTerms calldata t) external payable returns (bytes32 id);
+
+    function agencyDealWithdraw(bytes32 id) external;
+
+
+    function agencyDealSetRoster(bytes32 id, address[] calldata kols, uint16[] calldata kolBps, uint16 requiredMask) external;
+
+    function agencyDealArm(bytes32 id, uint8 step) external;
+
+
+    function agencyDealRelease(bytes32 id, uint8 step) external;
+
+    function agencyDealRefund(bytes32 id) external;
+
+
+    function agencyDealCancel(bytes32 id) external;
+
+    function agencyDealSubmitProof(bytes32 id, uint8 step, bytes32 proofHash) external;
+
+    function agencyDealObject(bytes32 id, uint8 step) external;
+
+
+    function agencyDealLeave(bytes32 id) external;
+
+    function agencyDealOf(bytes32 id) external view returns (AgencyDealView memory);
+
+    function agencyDealSplit(bytes32 id, uint8 step) external view returns (uint256 fee, uint256[3] memory refs, uint256 feeRest, uint256 agencyTotal, uint256[10] memory parts);
+
+
+
+
+    event RecycleSet(bool on);
+
+
+
+    event Recycled(uint256 indexed launchId, uint256 tokens, uint256 kept);
+
+
+
+    function setRecycle(bool on) external;
+
+    function recycle() external view returns (uint8);
+
+
+
+
+
+
+
+
+
+
+    function teamShareGive(uint256 launchId, uint8 fromPlace, uint8 toKind, bytes32 toKey, uint64 units) external;
+
+
+    function inviteLapse(bytes32 inviteId) external;
+
+
+    function inviteTakeBack(bytes32 inviteId) external;
+
+
+
+
+    function inviteAnswerByTeam(bytes32 inviteId, bool accept) external;
+
+    function teamVoteOpenKol(uint256 launchId, bytes32 deal, bytes32 terms) external returns (uint64 nonce);
+
+    function teamVoteCastKol(uint256 launchId, bytes32 deal, bool yes) external;
+
+    function teamVoteHoldKol(uint256 launchId, bytes32 deal, bool yes, uint256 amount) external;
+
+    function teamVoteWithdrawKol(uint256 launchId, bytes32 deal) external;
+
+    function teamVoteCloseKol(uint256 launchId, bytes32 deal) external;
+
+    function teamVoteKolOf(uint256 launchId, bytes32 deal)
+        external
+        view
+        returns (uint64 nonce, uint8 state, uint64 expiresAt, uint64 yes, uint64 no, uint64 total, uint64 hYes, uint64 hNo, bytes32 terms);
+
+    function dealEscrowTermsHash(address kol, bytes32 ref32, bool assetIsToken, DealTermsV3 calldata t, uint64 window)
+        external
+        pure
+        returns (bytes32);
+
+
+    function dealEscrowAnswer(bytes32 id, bool accept) external;
+
+    function dealEscrowLapse(bytes32 id) external;
+
+    function dealEscrowTakeBack(bytes32 id) external;
+
+    function offerModule() external view returns (address);
+
+
+
+
+
+
+
+    event InviteSent(bytes32 indexed invite, bytes32 indexed host, uint8 hostKind, bytes32 invitee, uint8 inviteeKind, address inviter, uint8 payer, uint256 amount, uint64 answerBy, uint8 source);
+    event InviteAccepted(bytes32 indexed invite, bytes32 indexed host, uint8 hostKind, bytes32 invitee, uint8 via);
+    event InviteDeclined(bytes32 indexed invite, bytes32 indexed host, uint8 hostKind, bytes32 invitee, uint8 via);
+
+    event LaunchOfficeOpened(uint256 indexed launchId, bytes32 launchOffice);
+    event LaunchOfficeForfeited(uint256 indexed launchId, bytes32 holder, uint64 units, bool left);
+    event LaunchOfficeCredited(uint256 indexed launchId, uint8 place, uint256 amount);
+
+    event AgencyOfficeBound(bytes32 indexed agencyPlace, bytes32 indexed officeId);
+    event OfficeLeaverPaid(bytes32 indexed officeId, address member, uint256 cash, uint128 units);
+
+    error Unimplemented();
+    error InviteExists();
+    error InviteNotFound();
+
+    error InviteWaiting();
+
+    error InviteLoop();
+    error LaunchOfficeExists();
+    error LaunchOfficeFull();
+
+    function agencyOfficeBind(bytes32 officeId, uint256 launchId, address agency) external;
+    function officeLeaveSettle(bytes32 officeId, address member) external;
+    function launchOfficeOpen(uint256 launchId) external;
+    function launchOfficeForfeit(uint256 launchId, uint64 units) external;
+    function launchOfficeBindHandle(
+        uint256 launchId,
+        uint8 index,
+        bytes32 handle,
+        address wallet,
+        uint256 deadline,
+        bytes calldata authSig,
+        bytes calldata walletSig
+    ) external;
+    function launchOfficePush(uint256 launchId, uint8 place) external;
+    function inviteAccept(bytes32 inviteId) external;
+    function inviteDecline(bytes32 inviteId) external;
+
+
+
+
+    error OfficeAddRetired();
+
+
+
+    function officeAddMemberBy(bytes32 officeId, address member, uint64 answerBy) external;
+
+
+
+    function launchOfficeAddMember(
+        uint256 launchId,
+        bytes32 invitee,
+        uint8 inviteeKind,
+        uint64 units,
+        uint8 source,
+        uint64 answerBy
+    ) external returns (bytes32 inviteId);
+
+
+
+    event OfficeSharePassed(bytes32 indexed officeId, address indexed member, uint256 officeShare);
+
+    event OfficeIncomeDeposited(bytes32 indexed officeId, address indexed from, address token, uint256 amount, bool toCash);
+
+
+    function officeSharePass(bytes32 officeId, address member) external returns (uint256 officeShare);
+    function officeShareOf(bytes32 officeId, address member) external view returns (uint256);
+
+
+
+    event OfficeCannibalizeSet(bytes32 indexed officeId, address indexed member, bool on);
+
+
+    event OfficeCannibalized(bytes32 indexed officeId, address indexed seller, address indexed buyer, uint256 tokens, uint256 out);
+
+
+    function officeCannibalizeOf(bytes32 officeId, address member) external view returns (bool);
+
+
+
+
+
+
+    event AutoBuyDeposited(
+        bytes32 indexed pool, address indexed owner, uint256 indexed position, address deployer, address quote, uint128 a,
+        uint128 take, uint128 idle, uint64 first, uint64 end, uint128 s
+    );
+    event AutoBuyWithdrawn(
+        bytes32 indexed pool, address indexed owner, uint256 indexed position, uint128 refund, uint64 launches, uint64 end, uint128 s
+    );
+
+    event AutoBuyFilled(
+        uint256 indexed launchId, bytes32 indexed pool, address indexed deployer, address quote, uint64 k, uint128 spent,
+        uint256 tokens, uint128 unspent, uint128 refHeld, uint128 platformNow, uint128 s
+    );
+    event AutoBuyClaimed(
+        uint256 indexed launchId, bytes32 indexed pool, uint256 indexed position, address owner, uint64 k, uint256 tokens,
+        uint128 coin, uint128[3] refs, uint128 refRest
+    );
+
+
+    error AutoBuyFailed(uint8 code);
+    error AutoBuyNotOwner();
+    error AutoBuyNoRecord();
+    error AutoBuyPaid();
+    error AutoBuySelfOnly();
+
+
+    function autoBuyDeposit(address deployer, address quote, uint128 amount, uint128 reserve, bool refill)
+        external
+        payable
+        returns (uint256 position);
+
+    function autoBuyWithdraw(uint256 position) external returns (uint128 refund);
+
+    function autoBuyClaim(uint256 position, uint256 launchId) external returns (uint256 tokens, uint128 coin);
+    function autoBuyPool(address deployer, address quote) external view returns (uint64 n, uint128 s);
+    function autoBuyOfLaunch(uint256 launchId) external view returns (bool has, uint64 k);
+    function autoBuyClaimable(uint256 position, uint256 launchId) external view returns (uint256 tokens, uint128 coin);
 }

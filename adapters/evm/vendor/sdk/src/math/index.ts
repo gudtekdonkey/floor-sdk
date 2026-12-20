@@ -8,7 +8,9 @@ export type MathErrorCode = "VaultShareOutOfRange" | "Zero" | "Overflow" | "NotD
 
   | "BookEmpty" | "StepBudget" | "SqrtRange" | "RowTooManyRanges" | "RowBands" | "RowShares" | "RowNotFeasible" | "TeamBuyOverShare" | "LotsFull" | "IndexGuard" | "NothingToSettle" | "SlippageExceeded"
 
-  | "QuoteRowCannotOpen" | "RangeCover" | "RowLength" | "RowVersion" | "RowEdges" | "RowTail" | "RowBounds" | "RowFees" | "RowTeam" | "RowFlags" | "RowMsClass" | "RowNonCanonical";
+  | "QuoteRowCannotOpen" | "RangeCover" | "RowLength" | "RowVersion" | "RowEdges" | "RowTail" | "RowBounds" | "RowFees" | "RowTeam" | "RowFlags" | "RowMsClass" | "RowNonCanonical"
+
+  | "NothingToRelease" | "ReleaseTooEarly" | "ReleaseTooLate";
 
 export class FloorMathError extends Error {
   readonly code: MathErrorCode;

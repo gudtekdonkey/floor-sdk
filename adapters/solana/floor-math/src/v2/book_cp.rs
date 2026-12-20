@@ -13,7 +13,7 @@ struct Scal {
     k_at_f: u128,
     k_floor_tokens: u64,
     k_kept: u32,
-    graduated: bool,
+    accumulating: bool,
 }
 
 impl Scal {
@@ -29,7 +29,7 @@ impl Scal {
             k_at_f: b.k_at_f,
             k_floor_tokens: b.k_floor_tokens,
             k_kept: b.k_kept,
-            graduated: b.graduated,
+            accumulating: b.accumulating,
         }
     }
     #[inline(always)]
@@ -44,7 +44,7 @@ impl Scal {
         b.k_at_f = self.k_at_f;
         b.k_floor_tokens = self.k_floor_tokens;
         b.k_kept = self.k_kept;
-        b.graduated = self.graduated;
+        b.accumulating = self.accumulating;
     }
 }
 
@@ -366,6 +366,7 @@ impl Book {
 #[derive(Clone, Debug)]
 pub struct WalkCheckpoints {
     book: Box<Book>,
+    id: u64,
     pre: [u32; FEE_LEGS],
     up: Trail<WalkUp>,
     down: Trail<WalkDown>,
@@ -376,7 +377,14 @@ impl WalkCheckpoints {
         let pre = book.fees_at_memo(book.sqrt_p, &mut memo);
         let up = Self::build_up(book, &mut memo);
         let down = Self::build_down(book, &mut memo);
-        WalkCheckpoints { book: Box::new(*book), pre, up, down }
+        static NEXT_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        WalkCheckpoints { book: Box::new(*book), id, pre, up, down }
+    }
+
+    #[inline(always)]
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     #[inline(always)]

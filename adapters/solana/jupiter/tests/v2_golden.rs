@@ -19,10 +19,22 @@ fn dec_units(s: &str, scale: u32) -> (u128, bool) {
     (u, exact)
 }
 
+const FENCE_REFUSED: &[&str] = &[
+    "launch_book-00002",
+    "launch_book-00324",
+    "launch_book-00369",
+    "launch_book-00396",
+    "launch_book-00437",
+    "launch_book-00669",
+    "launch_book-00699",
+    "launch_book-00855",
+];
+
 #[test]
 fn every_launch_book_trade_replays_through_the_account_bytes_and_the_amm() {
     let g = load("oracle/launch_book");
     let (mut buys, mut sells, mut refused, mut wide, mut short) = (0, 0, 0, 0, Vec::new());
+    let mut fenced: Vec<&str> = Vec::new();
     let mut bad: Vec<String> = Vec::new();
     let mut departed: Vec<String> = Vec::new();
     for c in g["cases"].as_array().unwrap() {
@@ -67,6 +79,13 @@ fn every_launch_book_trade_replays_through_the_account_bytes_and_the_amm() {
                 Err(e) => {
                     let e = format!("{e:?}");
                     assert!(q.unwrap_err().to_string().contains(&e), "{id}: the adapter refuses as the math ({e})");
+                    if FENCE_REFUSED.contains(&id) {
+                        assert_eq!(e, "NothingToDo", "{id}");
+                        assert!(b_in.sqrt_t0() <= b_in.sqrt_f, "{id}: listed as a fence refusal but its Tail starts over f");
+                        fenced.push(id);
+                        refused += 1;
+                        continue;
+                    }
                     let max: u128 = n(&o["book_out_max"]);
                     if !(n::<u128>(&o["book_out_min"]) <= 5 * max.div_ceil(10_000) && (e == "NothingToDo" || e == "BookEmpty")) {
                         bad.push(format!("{id} refused {e} {o}"));
@@ -91,7 +110,8 @@ fn every_launch_book_trade_replays_through_the_account_bytes_and_the_amm() {
         }
     }
     assert_eq!((buys + sells + refused, wide), (956, 64), "launch_book.json's cases changed: re-read them");
-    assert_eq!((buys, sells, refused), (411, 317, 228), "launch_book.json's cases changed: re-read them");
+    assert_eq!((buys, sells, refused), (411, 309, 236), "launch_book.json's cases changed: re-read them");
+    assert_eq!(fenced, FENCE_REFUSED, "fence refusals changed");
     for x in &bad {
         eprintln!("REFUSED past the engine's bound: {x}");
     }
@@ -110,6 +130,8 @@ fn every_launch_book_trade_replays_through_the_account_bytes_and_the_amm() {
     const KPOT_DEPARTED: &[&str] = &[
         "launch_book-00019",
         "launch_book-00026",
+        "launch_book-00042",
+        "launch_book-00051",
         "launch_book-00066",
         "launch_book-00078",
         "launch_book-00096",
@@ -123,44 +145,55 @@ fn every_launch_book_trade_replays_through_the_account_bytes_and_the_amm() {
         "launch_book-00159",
         "launch_book-00161",
         "launch_book-00164",
+        "launch_book-00185",
         "launch_book-00190",
+        "launch_book-00201",
         "launch_book-00232",
         "launch_book-00251",
+        "launch_book-00253",
         "launch_book-00285",
         "launch_book-00292",
         "launch_book-00323",
+        "launch_book-00332",
         "launch_book-00343",
         "launch_book-00354",
+        "launch_book-00377",
         "launch_book-00389",
+        "launch_book-00403",
         "launch_book-00406",
         "launch_book-00422",
-        "launch_book-00437",
         "launch_book-00441",
+        "launch_book-00449",
         "launch_book-00480",
         "launch_book-00510",
+        "launch_book-00543",
         "launch_book-00545",
         "launch_book-00546",
-        "launch_book-00555",
+        "launch_book-00548",
         "launch_book-00570",
         "launch_book-00591",
-        "launch_book-00599",
         "launch_book-00610",
         "launch_book-00630",
         "launch_book-00650",
+        "launch_book-00672",
         "launch_book-00680",
         "launch_book-00712",
         "launch_book-00736",
         "launch_book-00742",
+        "launch_book-00743",
         "launch_book-00793",
         "launch_book-00813",
         "launch_book-00835",
         "launch_book-00842",
         "launch_book-00848",
         "launch_book-00860",
+        "launch_book-00861",
+        "launch_book-00867",
         "launch_book-00877",
         "launch_book-00900",
         "launch_book-00904",
-        "launch_book-00926",
+        "launch_book-00917",
+        "launch_book-00935",
         "launch_book-00940",
         "launch_book-00960",
         "launch_book-00970",

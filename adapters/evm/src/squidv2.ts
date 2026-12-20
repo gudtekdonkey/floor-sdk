@@ -48,7 +48,7 @@ export type SquidBuyRequest = Base & {
   quoteAmount: bigint;
   quoteAmountMin: bigint;
 
-  native?: { zap: string; swapData: string; minQuoteIn: bigint };
+  native?: { router: string; swapData: string; minQuoteIn: bigint };
 };
 
 export type SquidSellRequest = Base & { tokensIn: bigint; proceedsTo?: string };
@@ -92,7 +92,7 @@ export async function planSquidBuy(ctx: SquidContext, r: SquidBuyRequest): Promi
   const common = { chainId: r.chainId, multicall: r.multicall, floorAmm: ctx.floorAmm, launchId: meta.id, user: r.user, deadline: r.deadline };
 
   const hook = r.native
-    ? buyHookNative({ ...common, zap: r.native.zap, swapData: r.native.swapData, minQuoteIn: r.native.minQuoteIn, minTokensOut: minOut, quote: meta.quote })
+    ? buyHookNative({ ...common, router: r.native.router, swapData: r.native.swapData, minQuoteIn: r.native.minQuoteIn, minTokensOut: minOut, quote: meta.quote })
     : buyHookErc20({ ...common, quote: meta.quote, minTokensOut: minOut });
   return { hook, headers: { "x-integrator-id": r.integratorId }, launchId: meta.id.toString(), expectedOut: out.toString(), minOut: minOut.toString() };
 }

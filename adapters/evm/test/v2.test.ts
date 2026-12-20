@@ -36,7 +36,7 @@ function bookWords(nRanges: number): AbiValue[] {
   const bandF = pad([4n, 5n, 6n], BANDS_MAX), bandFClaim = pad([7n, 8n, 9n], BANDS_MAX);
 
   return [[3n << 72n, 2n << 72n, (1n << 66n) + 5_000n, bands, BigInt(nRanges), ranges, 4n << 72n, 1_234n,
-    pad([1n, 2n, 3n], BANDS_MAX), edges, 3n, 2n, bandF, bandFClaim, 77n, 11n, true, [10_000n, 0n, 5_000n, 5_000n, 0n], 30n, 4n, true]];
+    pad([1n, 2n, 3n], BANDS_MAX), edges, 3n, 2n, bandF, bandFClaim, 77n, 11n, true, [10_000n, 0n, 5_000n, 5_000n, 0n], 30n, 4n, true, 0n]];
 }
 
 test("launchBook decodes and dexLiquidityV2 = the bid money, F + C + K, + place", async () => {
@@ -55,7 +55,7 @@ test("launchBook decodes and dexLiquidityV2 = the bid money, F + C + K, + place"
   assert.deepEqual([b.ckAtF, b.ckFloorTokens], [77n, 11n]);
   assert.deepEqual([b.kAtF, b.kFloorTokens, b.kpot], [30n, 4n, true]);
   assert.equal(b.bandEdge.length, BANDS_MAX + 1);
-  assert.deepEqual([b.graduated, b.feePpm], [true, [10_000, 0, 5_000, 5_000, 0]]);
+  assert.deepEqual([b.accumulating, b.feePpm], [true, [10_000, 0, 5_000, 5_000, 0]]);
   assert.equal(b.ranges[2].sqrtA, 3n << 72n);
   assert.equal(b.ranges[1].place, (1n << 70n) + 1n);
 
@@ -94,7 +94,7 @@ test("circulatingOf decodes [sCirc, sBelow, dead]", async () => {
 
 test("the view tuples are solc's ABI of L3a's FloorBookTypes (forge inspect, placeholders deleted, ph-evm)", () => {
   const r = "(uint128,uint128,uint64,uint64,uint64,uint128,uint16,uint16,uint8,uint8)";
-  assert.equal(OUT_V2.launchBook[0], `(uint128,uint128,uint128,uint128[],uint8,${r}[48],uint128,uint64,uint64[],uint128[],uint8,uint8,uint128[],uint128[],uint128,uint64,bool,uint32[5],uint128,uint64,bool)`);
+  assert.equal(OUT_V2.launchBook[0], `(uint128,uint128,uint128,uint128[],uint8,${r}[48],uint128,uint64,uint64[],uint128[],uint8,uint8,uint128[],uint128[],uint128,uint64,bool,uint32[5],uint128,uint64,bool,uint32)`);
 });
 
 test("evm-routing-5/8: router.ts — isDustRefund, carriesNoRefund and gasFor(side, steps)", async () => {

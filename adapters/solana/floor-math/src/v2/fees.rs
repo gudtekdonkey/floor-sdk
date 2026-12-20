@@ -7,6 +7,8 @@ pub const LEG_TEAM: usize = 1;
 pub const LEG_PLATFORM: usize = 2;
 pub const LEG_FLOOR: usize = 3;
 pub const LEG_HOLDER: usize = 4;
+pub const LEG_LIQUIDITY: usize = LEG_PLATFORM;
+pub const LEG_TOKEN: usize = LEG_FLOOR;
 const PPM: u128 = 1_000_000;
 
 pub fn fee_leg(amount: u128, ppm: u32) -> u128 {
@@ -239,19 +241,48 @@ pub fn ppm_at_cached<M: Lg + ?Sized>(end: &[u32; FEE_LEGS], start: &[u32; FEE_LE
     if sqrt_p <= sqrt_a {
         return *start;
     }
-    let (la, lb) = memo.knots(sqrt_a, sqrt_b);
     #[cfg(not(target_os = "solana"))]
-    if memo.lg_kept(sqrt_p).is_none() {
+    {
         let k = (sqrt_p, sqrt_a, sqrt_b, end, start);
         if let Some(f) = memo.rates_kept(k) {
             return f;
         }
-        if let Some(f) = rates_f64(end, start, la, lb, sqrt_p) {
-            memo.keep_rates(k, f);
-            return f;
-        }
+        let f = ppm_at_host(end, start, sqrt_a, sqrt_b, sqrt_p, memo);
+        memo.keep_rates(k, f);
+        f
     }
-    let lp = memo.lg(sqrt_p);
+    #[cfg(target_os = "solana")]
+    {
+        let (la, lb) = memo.knots(sqrt_a, sqrt_b);
+        let lp = memo.lg(sqrt_p);
+        ppm_exact(end, start, la, lb, lp)
+    }
+}
+
+#[cfg(not(target_os = "solana"))]
+#[inline]
+fn ppm_at_host<M: Lg + ?Sized>(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], sqrt_a: u128, sqrt_b: u128, sqrt_p: u128, memo: &mut M) -> [u32; FEE_LEGS] {
+    let (la, lb) = memo.knots(sqrt_a, sqrt_b);
+    if lb <= la {
+        return *end;
+    }
+    let lp = match memo.lg_kept(sqrt_p) {
+        Some(lp) => lp,
+        None => {
+            if let Some(f) = rates_f64(end, start, la, lb, sqrt_p) {
+                return f;
+            }
+            memo.lg(sqrt_p)
+        }
+    };
+    if let Some(f) = rates_f64_est(end, start, la, lb, lp) {
+        return f;
+    }
+    ppm_exact(end, start, la, lb, lp)
+}
+
+#[inline(always)]
+fn ppm_exact(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], la: u128, lb: u128, lp: u128) -> [u32; FEE_LEGS] {
     let one = 1u128 << 64;
     let w = if lb <= la { 0 } else { super::wide::mul_div(lb.saturating_sub(lp), one, lb - la, super::wide::Round::Down).unwrap_or(0).min(one) };
     let mut f = [0u32; FEE_LEGS];
@@ -260,6 +291,13 @@ pub fn ppm_at_cached<M: Lg + ?Sized>(end: &[u32; FEE_LEGS], start: &[u32; FEE_LE
         f[i] = x.div_ceil(one) as u32;
     }
     f
+}
+
+#[cfg(not(target_os = "solana"))]
+#[inline(always)]
+fn ceil_small(y: f64) -> f64 {
+    let t = y as i64 as f64;
+    if t < y { t + 1.0 } else { t }
 }
 
 #[cfg(not(target_os = "solana"))]
@@ -289,6 +327,12 @@ fn rates_f64(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], la: u128, lb: u128,
     }
     let (lo, hi) = lg_bracket(sqrt_p)?;
     let est = lo / 2 + hi / 2 + (lo & hi & 1);
+    rates_f64_est(end, start, la, lb, est)
+}
+
+#[cfg(not(target_os = "solana"))]
+#[inline]
+fn rates_f64_est(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], la: u128, lb: u128, est: u128) -> Option<[u32; FEE_LEGS]> {
     let span = (lb - la) as f64;
     let w = (lb.saturating_sub(est) as f64 / span).clamp(0.0, 1.0);
     let err = (2 * LG_BRACKET + 1) as f64 / span + 1.0 / 281_474_976_710_656.0;
@@ -301,7 +345,7 @@ fn rates_f64(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], la: u128, lb: u128,
         }
         let x = e + (s - e) * w;
         let d = (s - e).abs() * err + 1.0 / 1_048_576.0;
-        let (a, b) = ((x - d).ceil(), (x + d).ceil());
+        let (a, b) = (ceil_small(x - d), ceil_small(x + d));
         if a != b || a < 0.0 {
             return None;
         }
@@ -313,11 +357,17 @@ fn rates_f64(end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], la: u128, lb: u128,
 pub const PREGRAD_PPM: [u32; FEE_LEGS] = [0, 0, 4_000, 1_000, 0];
 
 #[allow(clippy::too_many_arguments)]
-pub fn rates_at<M: Lg + ?Sized>(graduated: bool, own: bool, end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], sqrt_a: u128, sqrt_b: u128, sqrt_p: u128, memo: &mut M) -> [u32; FEE_LEGS] {
-    if !graduated && !own {
+pub fn rates_at<M: Lg + ?Sized>(accumulating: bool, own: bool, end: &[u32; FEE_LEGS], start: &[u32; FEE_LEGS], sqrt_a: u128, sqrt_b: u128, sqrt_p: u128, memo: &mut M) -> [u32; FEE_LEGS] {
+    if !accumulating && !own {
         return PREGRAD_PPM;
     }
     ppm_at_cached(end, start, sqrt_a, sqrt_b, sqrt_p, memo)
+}
+
+pub fn office_rates_ppm(ppm: &[u32; FEE_LEGS], discount_bps: u16) -> [u32; FEE_LEGS] {
+    let mut f = *ppm;
+    f[LEG_LIQUIDITY] = super::floor_fee::floor_rate_ppm(super::floor_fee::FeeKind::Liquidity, ppm[LEG_LIQUIDITY], discount_bps);
+    f
 }
 
 pub fn cheaper(a: &[u32; FEE_LEGS], b: &[u32; FEE_LEGS]) -> [u32; FEE_LEGS] {
@@ -348,6 +398,10 @@ impl<M> FeeAcc<M> {
     }
 
     pub fn add(&mut self, q: u128, at: &[u32; FEE_LEGS]) -> Option<()> {
+        #[cfg(not(target_os = "solana"))]
+        if q >> 64 == 0 {
+            return self.add_u64(q as u64, at);
+        }
         let (qh, ql) = (q / PPM, q % PPM);
         for i in 0..FEE_LEGS {
             let r = self.pre[i].min(at[i]) as u128;
@@ -355,6 +409,21 @@ impl<M> FeeAcc<M> {
             let rem = self.rem[i] as u128 + lo % PPM;
             self.whole[i] = self.whole[i].checked_add(qh.checked_mul(r)?)?.checked_add(lo / PPM + rem / PPM)?;
             self.rem[i] = (rem % PPM) as u32;
+        }
+        Some(())
+    }
+
+    #[cfg(not(target_os = "solana"))]
+    #[inline(always)]
+    fn add_u64(&mut self, q: u64, at: &[u32; FEE_LEGS]) -> Option<()> {
+        const P: u64 = PPM as u64;
+        let (qh, ql) = (q / P, q % P);
+        for i in 0..FEE_LEGS {
+            let r = self.pre[i].min(at[i]) as u64;
+            let lo = ql * r;
+            let rem = self.rem[i] as u64 + lo % P;
+            self.whole[i] = self.whole[i].checked_add(qh as u128 * r as u128)?.checked_add((lo / P + rem / P) as u128)?;
+            self.rem[i] = (rem % P) as u32;
         }
         Some(())
     }
@@ -393,13 +462,28 @@ pub fn gross_for_net_sbf(net: u128, ppm: &[u32; FEE_LEGS]) -> Option<u128> {
 }
 
 #[cfg_attr(not(any(test, not(target_os = "solana"))), allow(dead_code))]
+#[inline]
 pub fn gross_for_net_host(net: u128, ppm: &[u32; FEE_LEGS]) -> Option<u128> {
     if net >> 96 != 0 {
         return gross_for_net_sbf(net, ppm);
     }
+    if net >> 31 == 0 {
+        let n = net as u64;
+        let mut t = n;
+        for p in ppm {
+            t += (n * *p as u64 + (PPM as u64 - 1)) / PPM as u64;
+        }
+        return Some(t as u128);
+    }
     let mut t = net;
     for p in ppm {
-        t += (net * *p as u128 + (PPM - 1)) / PPM;
+        let x = net * *p as u128;
+        t += if x >> 64 == 0 {
+            let x = x as u64;
+            (x / PPM as u64 + (x % PPM as u64 != 0) as u64) as u128
+        } else {
+            (x + (PPM - 1)) / PPM
+        };
     }
     Some(t)
 }
@@ -430,16 +514,11 @@ pub fn net_from_gross_host(gross: u128, ppm: &[u32; FEE_LEGS]) -> u128 {
         return net_from_gross_sbf(gross, ppm);
     }
     let sum = ppm.iter().fold(0u128, |t, p| t + *p as u128);
-    let mut net = gross * PPM / (PPM + sum);
+    let n = gross * PPM;
+    let mut net = if n >> 64 == 0 && sum >> 32 == 0 { (n as u64 / (PPM as u64 + sum as u64)) as u128 } else { n / (PPM + sum) };
     let mut g = gross_for_net_host(net, ppm).unwrap_or(u128::MAX);
     if g <= gross {
-        loop {
-            let up = gross_for_net_host(net + 1, ppm).unwrap_or(u128::MAX);
-            if up > gross {
-                return net;
-            }
-            net += 1;
-        }
+        return net;
     }
     while net > 0 && g > gross {
         net -= 1;
@@ -453,14 +532,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a12_rates_at_is_flat_before_graduation_unless_own() {
+    fn office_rates_lower_the_liquidity_leg_only() {
+        let ppm = [300, 200, 4_000, 1_000, 100];
+        assert_eq!(office_rates_ppm(&ppm, 0), ppm, "discount 0: bit for bit (DA-51)");
+        assert_eq!(office_rates_ppm(&ppm, 4_000), [300, 200, 2_400, 1_000, 100]);
+        assert_eq!(office_rates_ppm(&ppm, 10_001), ppm, "a bad read is the full fee");
+    }
+
+    #[test]
+    fn a12_rates_at_is_flat_before_accumulation_unless_own() {
         let (start, end) = ([2_000, 9_000, 2_000, 500, 0], [1_000, 2_000, 500, 100, 0]);
         let (a, b) = (47_223_664_828_696_452_136u128, 1_299_743_739_601_393_633_171u128);
         for p in [a / 2, a, (a + b) / 2, b, b * 2] {
             let curve = ppm_at(&end, &start, a, b, p);
-            assert_eq!(rates_at(false, false, &end, &start, a, b, p, &mut LgMemo::default()), PREGRAD_PPM, "a preset before graduation");
+            assert_eq!(rates_at(false, false, &end, &start, a, b, p, &mut LgMemo::default()), PREGRAD_PPM, "a preset before accumulation");
             assert_eq!(rates_at(false, true, &end, &start, a, b, p, &mut LgMemo::default()), curve, "a genesis book keeps its curve");
-            assert_eq!(rates_at(true, false, &end, &start, a, b, p, &mut LgMemo::default()), curve, "graduated: the curve");
+            assert_eq!(rates_at(true, false, &end, &start, a, b, p, &mut LgMemo::default()), curve, "accumulating: the curve");
             assert_eq!(rates_at(true, true, &end, &start, a, b, p, &mut LgMemo::default()), curve);
         }
         assert_eq!(PREGRAD_PPM.iter().sum::<u32>(), 5_000);

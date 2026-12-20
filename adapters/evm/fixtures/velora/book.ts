@@ -82,11 +82,13 @@ export function bookFromView(t: AbiValue[], curve: AbiValue[]): Book {
     kAtF: t[18] as bigint,
     kFloorTokens: t[19] as bigint,
     kpot: t[20] as boolean,
+
+    ...(t.length > 21 && Number(t[21]) !== 0 ? { kKept: Number(t[21]) } : {}),
     feePpm: (t[17] as bigint[]).map(Number),
     feeStartPpm,
     sqrtFeeA: curve[1] as bigint,
     sqrtFeeB: curve[2] as bigint,
-    graduated: t[16] as boolean,
+    accumulating: t[16] as boolean,
     nRanges,
     ranges,
   };
@@ -100,7 +102,11 @@ export function isDustRefund(
   return refund > 0n && !budgetHit && refund * 1_000_000n <= gross;
 }
 
-export function amountOut(book: Book, isBuy: boolean, amountIn: bigint): bigint {
+export function amountOut(
+  book: Book,
+  isBuy: boolean,
+  amountIn: bigint,
+): bigint {
   return walk(book, isBuy, amountIn).amountOut;
 }
 

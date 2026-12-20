@@ -87,7 +87,7 @@ fn every_v2_book_trade_replays_through_the_account_bytes_and_the_amm() {
             }
             assert_eq!(r.fees, arr::<u128, 5>(&out["fees"]), "{id}: fees");
             assert_eq!(r.budget_hit, out["budget_hit"].as_bool().unwrap(), "{id}");
-            assert_eq!(r.graduated_now, out["graduated_now"].as_bool().unwrap(), "{id}");
+            assert_eq!(r.accumulating_now, out["accumulating_now"].as_bool().unwrap(), "{id}");
             let all = sol_quote_buy(&b_in, &row, sup, u64::MAX as u128);
             match (a.quote(&qp(u64::MAX, true)), all) {
                 (Ok(qa), Ok(ra)) => {

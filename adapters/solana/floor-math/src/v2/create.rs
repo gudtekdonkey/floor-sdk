@@ -89,7 +89,7 @@ fn reset(book: &mut Book, sqrt_p0: Sqrt, fee: &RowFees) {
     let Book {
         sqrt_p, sqrt_f, sqrt_l_max, floor, floor_tokens, n_bands, band_edge, band_money, band_tokens, n_c, band_f, band_f_claim, ck_at_f,
         ck_floor_tokens, kpot, k_at_f, k_floor_tokens, k_kept,
-        fee_ppm, fee_start_ppm, sqrt_fee_a, sqrt_fee_b, graduated, own_fees, n_ranges, ranges,
+        fee_ppm, fee_start_ppm, sqrt_fee_a, sqrt_fee_b, accumulating, own_fees, n_ranges, ranges, fee_discount_bps,
     } = book;
     (*sqrt_p, *sqrt_f, *sqrt_l_max, *floor, *floor_tokens, *n_bands) = (sqrt_p0, 0, 0, 0, 0, 0);
     (*n_c, *ck_at_f, *ck_floor_tokens) = (0, 0, 0);
@@ -99,7 +99,7 @@ fn reset(book: &mut Book, sqrt_p0: Sqrt, fee: &RowFees) {
     band_edge.iter_mut().for_each(|x| *x = 0);
     band_money.iter_mut().for_each(|x| *x = 0);
     band_tokens.iter_mut().for_each(|x| *x = 0);
-    (*fee_ppm, *graduated, *own_fees, *n_ranges) = (fee.end, false, false, 0);
+    (*fee_ppm, *accumulating, *own_fees, *n_ranges, *fee_discount_bps) = (fee.end, false, false, 0, 0);
     *fee_start_ppm = fee.start;
     let knot = |rel: u64| mul_div(sqrt_p0, rel as u128, 1 << 32, Round::Down).unwrap_or(0);
     (*sqrt_fee_a, *sqrt_fee_b) = (knot(fee.a_rel), knot(fee.b_rel));
@@ -357,42 +357,42 @@ mod tests {
     }
 
     #[test]
-    fn a12_before_graduation_a_buy_and_a_sell_pay_platform_and_floor_only() {
+    fn a12_before_accumulation_a_buy_and_a_sell_pay_platform_and_floor_only() {
         use crate::v2::fees::{fee_total, PREGRAD_PPM};
         use crate::v2::trade;
         assert_eq!(PREGRAD_PPM, [0, 0, 4_000, 1_000, 0]);
-        crate::v2::feasibility::test_rows::each("a12 before graduation", crate::v2::feasibility::test_rows::traded(), |s| {
+        crate::v2::feasibility::test_rows::each("a12 before accumulation", crate::v2::feasibility::test_rows::traded(), |s| {
             let design = &s.row;
             let row = from_design(&design).unwrap();
             let mut l = create(&row, &USDC).unwrap();
-            assert!(!l.book.graduated && !l.book.own_fees, "{}", design.name);
+            assert!(!l.book.accumulating && !l.book.own_fees, "{}", design.name);
             assert_eq!(l.book.fees_now(), PREGRAD_PPM, "{}: the open's rates", design.name);
             let b = trade::buy(&mut l.book, &l.split, l.supply, l.raise / 4, 0).unwrap();
-            assert!(!l.book.graduated && b.tokens > 0);
+            assert!(!l.book.accumulating && b.tokens > 0);
             assert_eq!(b.fees, pregrad_legs(b.net), "{}: the buy", design.name);
             assert_eq!(b.net + fee_total(&b.fees) + b.refund, b.gross);
             let s = trade::sell(&mut l.book, &l.split, l.supply, b.tokens / 2, 0).unwrap();
-            assert!(!l.book.graduated && s.unfilled == 0);
+            assert!(!l.book.accumulating && s.unfilled == 0);
             assert_eq!(s.fees, pregrad_legs(s.gross), "{}: the sell", design.name);
             assert_eq!(s.out, s.gross - fee_total(&s.fees));
         });
     }
 
     #[test]
-    fn a12_the_first_trade_after_graduation_pays_the_curve() {
+    fn a12_the_first_trade_after_accumulation_pays_the_curve() {
         use crate::v2::fees::{ppm_at, PREGRAD_PPM};
         use crate::v2::trade;
-        crate::v2::feasibility::test_rows::each("a12 after graduation", crate::v2::feasibility::test_rows::traded(), |s| {
+        crate::v2::feasibility::test_rows::each("a12 after accumulation", crate::v2::feasibility::test_rows::traded(), |s| {
             let design = &s.row;
             let row = from_design(&design).unwrap();
             let mut l = create(&row, &USDC).unwrap();
             let g = trade::buy(&mut l.book, &l.split, l.supply, l.raise * 2, 0).unwrap();
-            assert!(g.graduated_now && l.book.graduated, "{}", design.name);
+            assert!(g.accumulating_now && l.book.accumulating, "{}", design.name);
             let bk = &l.book;
             let curve = ppm_at(&bk.fee_ppm, &bk.fee_start_ppm, bk.sqrt_fee_a, bk.sqrt_fee_b, bk.sqrt_p);
             assert_eq!(bk.fees_now(), curve, "{}", design.name);
             assert_ne!(curve, PREGRAD_PPM);
-            assert!(curve[0] > 0, "{}: Backing from graduation", design.name);
+            assert!(curve[0] > 0, "{}: Backing from accumulation", design.name);
             let b = trade::buy(&mut l.book, &l.split, l.supply, l.raise / 10, 0).unwrap();
             assert!(b.fees[0] > 0, "{}: the Backing Fee is charged", design.name);
             if row.fee_start_ppm[1] > 0 {
@@ -402,24 +402,24 @@ mod tests {
                 assert!(b.fees[i] <= (b.net * curve[i] as u128).div_ceil(1_000_000), "{}: leg {i} at most its start rate", design.name);
             }
             let s = trade::sell(&mut l.book, &l.split, l.supply, b.tokens / 2, 0).unwrap();
-            assert!(s.fees[0] > 0, "{}: a sell after graduation pays Backing", design.name);
+            assert!(s.fees[0] > 0, "{}: a sell after accumulation pays Backing", design.name);
         });
     }
 
     #[test]
-    fn a12_the_genesis_rows_keep_their_own_fees_before_graduation() {
+    fn a12_the_genesis_rows_keep_their_own_fees_before_accumulation() {
         use crate::v2::fees::{fee_legs, ppm_at};
         use crate::v2::trade;
-        for (design, start) in [(rows::floor_genesis(), [3_000, 0, 2_000, 0, 0]), (rows::wagmi_genesis(10_000), [6_000, 0, 2_000, 500, 0])] {
+        for (design, start) in [(rows::floor_genesis(), [2_000, 7_000, 2_000, 500, 2_000]), (rows::wagmi_genesis(10_000), [10_000, 0, 2_000, 500, 1_000])] {
             let row = from_design(&design).unwrap();
             assert_eq!(row.fee_start_ppm, start, "{}: the row's start rates as built", design.name);
             let mut l = create(&row, &USDC).unwrap();
             l.book.own_fees = true;
             let bk = &l.book;
             let curve = ppm_at(&bk.fee_ppm, &bk.fee_start_ppm, bk.sqrt_fee_a, bk.sqrt_fee_b, bk.sqrt_p);
-            assert_eq!((bk.fees_now(), curve), (start, start), "{}: before graduation, the row's own rates", design.name);
+            assert_eq!((bk.fees_now(), curve), (start, start), "{}: before accumulation, the row's own rates", design.name);
             let b = trade::buy(&mut l.book, &l.split, l.supply, l.raise / 4, 0).unwrap();
-            assert!(!l.book.graduated);
+            assert!(!l.book.accumulating);
             assert_eq!(b.fees, fee_legs(b.net, &start), "{}", design.name);
         }
     }
@@ -430,7 +430,7 @@ mod tests {
         let row = from_design(&rows::moonshot()).unwrap();
         let mut l = create(&row, &USDC).unwrap();
         let rb = trade::buy(&mut l.book, &l.split, l.supply, l.raise * 2, 0).unwrap();
-        assert!(rb.tokens > l.book.ranges[0].tokens && l.book.graduated);
+        assert!(rb.tokens > l.book.ranges[0].tokens && l.book.accumulating);
         let s = trade::sell(&mut l.book, &l.split, l.supply, rb.tokens / 2, 0).unwrap();
         assert!(s.out > 0);
     }

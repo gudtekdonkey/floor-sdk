@@ -85,7 +85,6 @@ const fmin = (a: number, b: number): number => (Number.isNaN(a) ? b : Number.isN
 export function build(row: Row): Ask {
   rowValidate(row);
   const phi = row.phiBps / 1e4;
-  const theta = row.thetaBps / 1e4;
   const es = 1.0 / phi - 1.0;
   const eps = es / rowDepth(row);
   const cap = Number(row.launchCap);
@@ -128,6 +127,8 @@ export function build(row: Row): Ask {
     const floor0 = st.fMoney;
     climb(lvl, i, "Climb");
     const spread = (sr.spreadBps ?? row.spreadBps) / 1e4;
+
+    const theta = (sr.thetaBps ?? row.thetaBps) / 1e4;
     const top = i + 1 < n ? lvl * pow(Number(row.stacks[i + 1]!.level) / lvl, spread) : lvl * pow(2, spread);
     const a = st.p;
     const b = top;

@@ -16,7 +16,7 @@ function viewOf(b: Book): LaunchBook {
     ranges: b.ranges.slice(0, b.nRanges).map((r) => ({ sqrtA: r.sqrtA, sqrtB: r.sqrtB, tokens: r.tokens, askLeft: r.askLeft, back: r.back, place: r.place, thetaBps: r.thetaBps, psiBps: r.psiBps, kind: r.kind, class: r.class })),
     sqrtLMax: b.sqrtLMax, floorTokens: b.floorTokens, bandTokens: [...b.bandTokens], bandEdge: [...b.bandEdge],
     nBands: b.nBands, nC: b.nC, bandF: [...b.bandF], bandFClaim: [...b.bandFClaim], ckAtF: b.ckAtF, ckFloorTokens: b.ckFloorTokens, kpot: b.kpot, kAtF: b.kAtF, kFloorTokens: b.kFloorTokens,
-    graduated: b.graduated, feePpm: [...b.feePpm],
+    accumulating: b.accumulating, feePpm: [...b.feePpm],
   };
 }
 const curveOf = (b: Book) => ({ feeStartPpm: b.feeStartPpm, sqrtFeeA: b.sqrtFeeA, sqrtFeeB: b.sqrtFeeB });

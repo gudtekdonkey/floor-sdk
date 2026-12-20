@@ -40,5 +40,8 @@ pub enum MathError {
     RowFlags,
     RowMsClass,
     RowNonCanonical,
+    NothingToRelease,
+    ReleaseTooEarly,
+    ReleaseTooLate,
 }
 

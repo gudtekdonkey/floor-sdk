@@ -97,7 +97,8 @@ The logs, for an indexer:
   `0xf13d84552bb2de89213afd3ee8de6d2f901a8ef3c46baecd3ba56d079ec5bbee`, is emitted on EVERY buy and sell. `fees` is the
   Backing Fee, the Team Fee, the Platform fee, the `$FLOOR` fee and the Holder Fee, in that order. `cushion` is C + K's
   money, `bidMoney` is F + C + K after the trade, and `msPaid` the buy's Marketcap Milestones, paid at once (inside the
-  price, not fees; 0 on a sell). `kind` is 0 for a trade, 1 for the create's Team Buy, 2 for a Team Share buy. Check the
+  price, not fees; 0 on a sell). The quote amount that traded is `quoteGross − refund` on a buy (the refund goes back
+  to the trader) and `quoteGross` on a sell. `kind` is 0 for a trade, 1 for the create's Team Buy, 2 for a Team Share buy. Check the
   book you read against `sqrtAfter`, `sqrtF`, `floor`, `cushion`, `bidMoney` and `sCirc`; on a mismatch, re-read the book.
 - `DeadSynced(uint256 indexed launchId, uint256 added, uint256 deadTokens, uint256 sCirc)`: tokens sent to `0x…dEaD`
   were counted out of the circulating supply. The token's `Transfer(from, to, value)` to `address(0)` is a burn.

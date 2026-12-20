@@ -47,3 +47,18 @@ fn refuted_d18_huge_amounts_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn refuted_the_quote_ignores_the_launch_recycle_byte() {
+    let g = common::v2::load("book");
+    let b = common::v2::book(&g["cases"].as_array().unwrap()[0]["state_in"]);
+    let mut l = common::v2::launch(&b);
+    let q = |l: &floor_amm_jupiter::v2::LaunchV2Account| {
+        let a = common::v2::amm(l);
+        (a.quote(&common::v2::qp(1_000_000, true)).map(|q| (q.in_amount, q.out_amount, q.fee_amount)).ok(), a.quote(&common::v2::qp(1_000, false)).map(|q| (q.in_amount, q.out_amount, q.fee_amount)).ok())
+    };
+    l.recycle = 0;
+    let off = q(&l);
+    l.recycle = 2;
+    assert_eq!(q(&l), off);
+}

@@ -15,7 +15,13 @@ export const SLOT_MEMBER: Layout = [
   ["requested", "u64"],
   ["earned", "u64"],
   ["withdrawn", "u64"],
-  ["reserved", "bytes:8"],
+
+  ["deal_fee_bps", "u16"],
+
+  ["agency_bps", "u16"],
+
+  ["place_kind", "u8"],
+  ["reserved", "bytes:3"],
 ];
 
 export const CONFIG: Layout = [
@@ -23,7 +29,13 @@ export const CONFIG: Layout = [
   ["bump", "u8"],
   ["create_paused", "u8"],
   ["next_preset_id", "u8"],
-  ["pad0", "bytes:4"],
+
+  ["deal_fee_cap_bps", "u16"],
+
+  ["recycle", "u8"],
+
+  ["otc_open", "u8"],
+
   ["authority", "pubkey"],
   ["pending_authority", "pubkey"],
   ["timelock", "pubkey"],
@@ -37,7 +49,8 @@ export const CONFIG: Layout = [
   ["metadata_base", "bytes:72"],
   ["metadata_base_len", "u8"],
 
-  ["pad_metadata_base_len", "bytes:7"],
+  ["accelerate_paused", "u8"],
+  ["pad_metadata_base_len", "bytes:6"],
 
   ["treasury", "pubkey"],
 
@@ -76,7 +89,9 @@ export const TEAM_SLOT: Layout = [
   ["launch", "pubkey"],
   ["creator", "pubkey"],
   ["members", "SlotMember[10]"],
-  ["reserved", "bytes:64"],
+
+  ["vote_nonce", "u64"],
+  ["reserved", "bytes:56"],
 ];
 
 export const TRADER_REF: Layout = [

@@ -78,8 +78,9 @@ export function bookFrom(b: Row): Book {
     bandF: bandF.map(big), bandFClaim: bandFClaim.map(big), ckAtF: big(need("ck_at_f")), ckFloorTokens: big(need("ck_floor_tokens")),
 
     kpot: need<boolean>("kpot"), kAtF: big(need("k_at_f")), kFloorTokens: big(need("k_floor_tokens")),
+    ...(b.k_kept ? { kKept: Number(b.k_kept) } : {}),
     feePpm: b.fee_ppm.map(Number), feeStartPpm: (b.fee_start_ppm ?? [0, 0, 0, 0, 0]).map(Number), sqrtFeeA: big(b.sqrt_fee_a ?? "0"),
-    sqrtFeeB: big(b.sqrt_fee_b ?? "0"), graduated: b.graduated, nRanges: b.n_ranges, ranges,
+    sqrtFeeB: big(b.sqrt_fee_b ?? "0"), accumulating: b.accumulating, nRanges: b.n_ranges, ranges,
   };
 }
 
@@ -87,7 +88,7 @@ export function bookJson(b: Book): Row {
   return {
     sqrt_p: s(b.sqrtP), sqrt_f: s(b.sqrtF), sqrt_l_max: s(b.sqrtLMax), floor: s(b.floor), floor_tokens: s(b.floorTokens),
     n_bands: b.nBands, n_c: b.nC, band_edge: b.bandEdge.map(s), band_money: b.bandMoney.map(s), band_tokens: b.bandTokens.map(s),
-    band_f: b.bandF.map(s), band_f_claim: b.bandFClaim.map(s), ck_at_f: s(b.ckAtF), ck_floor_tokens: s(b.ckFloorTokens), kpot: b.kpot, k_at_f: s(b.kAtF), k_floor_tokens: s(b.kFloorTokens), fee_ppm: b.feePpm.map(String), graduated: b.graduated,
+    band_f: b.bandF.map(s), band_f_claim: b.bandFClaim.map(s), ck_at_f: s(b.ckAtF), ck_floor_tokens: s(b.ckFloorTokens), kpot: b.kpot, k_at_f: s(b.kAtF), k_floor_tokens: s(b.kFloorTokens), ...(b.kKept ? { k_kept: b.kKept } : {}), fee_ppm: b.feePpm.map(String), accumulating: b.accumulating,
 
     ...(b.sqrtFeeB ? { fee_start_ppm: b.feeStartPpm.map(String), sqrt_fee_a: s(b.sqrtFeeA), sqrt_fee_b: s(b.sqrtFeeB) } : {}),
     n_ranges: b.nRanges, ranges: b.ranges.slice(0, b.nRanges).map(rangeJson),
@@ -96,7 +97,7 @@ export function bookJson(b: Book): Row {
 
 export const buyJson = (r: BookBuy): Row => ({
   gross: s(r.gross), net: s(r.net), refund: s(r.refund), tokens: s(r.tokens), fees: r.fees.map(s), from_resale: s(r.fromResale),
-  from_first: s(r.fromFirst), steps: r.steps, budget_hit: r.budgetHit, graduated_now: r.graduatedNow,
+  from_first: s(r.fromFirst), steps: r.steps, budget_hit: r.budgetHit, accumulating_now: r.accumulatingNow,
   sqrt_before: s(r.sqrtBefore), sqrt_after: s(r.sqrtAfter),
   split: { d_f: s(r.split.dF), ck_add: s(r.split.ckAdd), ck_take: s(r.split.ckTake), c_add: s(r.split.cAdd), k_add: s(r.split.kAdd), c_take: s(r.split.cTake), k_take: s(r.split.kTake), ms: s(r.split.ms), booked: r.split.booked.map(s), sqrt_f_new: s(r.split.sqrtFNew) },
   relay: relayJson(r.relay),
@@ -115,7 +116,9 @@ export interface TradeFns {
 }
 const SDK_FNS: TradeFns = { buy: sdkBuy, sell: sdkSell };
 
-const LAUNCH_PRESET: Record<string, string> = { "book-0049": "preset_v2-0001", "book-0050": "preset_v2-0001", "book-0053": "preset_v2-0003", "book-0054": "preset_v2-0003" };
+const LAUNCH_PRESET: Record<string, string> = { "book-0049": "preset_v2-0001", "book-0050": "preset_v2-0001", "book-0053": "preset_v2-0003", "book-0054": "preset_v2-0003",
+
+  "book-0059": "preset_v2-0042", "book-0060": "preset_v2-0042", "book-0061": "preset_v2-0030", "book-0062": "preset_v2-0030", "book-0063": "preset_v2-0041", "book-0064": "preset_v2-0041" };
 
 export function bookSplitRow(id?: string): SplitRow {
   const pid = (id && LAUNCH_PRESET[id]) || "preset_v2-0002";
@@ -123,7 +126,7 @@ export function bookSplitRow(id?: string): SplitRow {
   if (!c) throw new Error(`preset_v2.json: no ${pid}`);
   const r = c.state_in as Row;
   const n = (k: string): number => Number(r[k]);
-  return splitRowOfRowV2({ phiBps: n("phi_bps"), ckBps: n("ck_target_bps"), msClass: n("ms_class"), flags: n("flags"), platformMsBps: n("platform_ms_bps"), floorMsBps: n("floor_ms_bps") });
+  return splitRowOfRowV2({ phiBps: n("phi_bps"), ckBps: n("ck_target_bps"), msClass: n("ms_class"), flags: n("flags"), platformMsBps: n("platform_ms_bps"), floorMsBps: n("floor_ms_bps"), holderMsBps: Number(r.holder_ms_bps ?? 0) });
 }
 
 export function caseSupply(a: Row): Supply {

@@ -11,6 +11,10 @@ export const LEG_TEAM = 1;
 export const LEG_PLATFORM = 2;
 export const LEG_FLOOR = 3;
 export const LEG_HOLDER = 4;
+
+export const LEG_LIQUIDITY = LEG_PLATFORM;
+
+export const LEG_TOKEN = LEG_FLOOR;
 const PPM = 1_000_000n;
 
 export const feeLeg = (amount: bigint, ppm: number): bigint => mulDiv(amount, BigInt(ppm), PPM, UP) ?? amount;
@@ -37,8 +41,8 @@ export function ppmAt(end: readonly number[], start: readonly number[], sqrtA: b
 
 export const PREGRAD_PPM: readonly number[] = [0, 0, 4_000, 1_000, 0];
 
-export function ratesAt(graduated: boolean, own: boolean, end: readonly number[], start: readonly number[], sqrtA: bigint, sqrtB: bigint, sqrtP: bigint): number[] {
-  if (!graduated && !own) return [...PREGRAD_PPM];
+export function ratesAt(accumulating: boolean, own: boolean, end: readonly number[], start: readonly number[], sqrtA: bigint, sqrtB: bigint, sqrtP: bigint): number[] {
+  if (!accumulating && !own) return [...PREGRAD_PPM];
   return ppmAt(end, start, sqrtA, sqrtB, sqrtP);
 }
 
@@ -109,6 +113,10 @@ export const TRADER_REF_OG_BPS: readonly [number, number, number] = [4_000, 700,
 
 export const CREATOR_REF_OG_BPS: readonly [number, number, number] = [2_400, 420, 180];
 
+export const TRADER_HOLDER_REF_BPS: readonly [number, number, number] = [800, 140, 60];
+
+export const TRADER_HOLDER_REF_OG_BPS: readonly [number, number, number] = [2_400, 420, 180];
+
 export const OG_WINDOW_SECS = 15_811_200n;
 
 export const OG_MAX = 100;
@@ -136,12 +144,32 @@ export function slices(fee: bigint, present: readonly boolean[], bps: readonly n
   }
   return [out, left];
 }
+
+export function floorSlices(fee: bigint, present: readonly boolean[], bps: readonly number[]): [bigint[], bigint] {
+  const out = [0n, 0n, 0n];
+  let sum = 0;
+  let first = -1;
+  for (let i = 0; i < 3; i++) {
+    if (!present[i] || bps[i] === 0) continue;
+    out[i] = (fee * BigInt(bps[i]!)) / 10_000n;
+    sum += bps[i]!;
+    if (first < 0) first = i;
+  }
+  if (sum === 0) return [out, fee];
+  if (sum > 10_000) return slices(fee, present, bps);
+  const floor = (fee * BigInt(10_000 - sum)) / 10_000n;
+  out[first] = out[first]! + (fee - floor - out[0]! - out[1]! - out[2]!);
+  return [out, floor];
+}
 const NO_OG: readonly boolean[] = [false, false, false];
 
 export const platformLegsOg = (platform: bigint, traderPresent: readonly boolean[], og: readonly boolean[]): [bigint[], bigint] =>
-  slices(platform, traderPresent, tierBps(TRADER_REF_BPS, TRADER_REF_OG_BPS, og));
+  floorSlices(platform, traderPresent, tierBps(TRADER_REF_BPS, TRADER_REF_OG_BPS, og));
 
 export const creatorLegsOg = (creator: bigint, creatorPresent: readonly boolean[], og: readonly boolean[]): [bigint[], bigint] =>
   slices(creator, creatorPresent, tierBps(CREATOR_REF_BPS, CREATOR_REF_OG_BPS, og));
+
+export const holderLegsOg = (holder: bigint, traderPresent: readonly boolean[], og: readonly boolean[]): [bigint[], bigint] =>
+  slices(holder, traderPresent, tierBps(TRADER_HOLDER_REF_BPS, TRADER_HOLDER_REF_OG_BPS, og));
 export const platformLegs = (platform: bigint, traderPresent: readonly boolean[]): [bigint[], bigint] => platformLegsOg(platform, traderPresent, NO_OG);
 export const creatorLegs = (creator: bigint, creatorPresent: readonly boolean[]): [bigint[], bigint] => creatorLegsOg(creator, creatorPresent, NO_OG);

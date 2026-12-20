@@ -7,6 +7,7 @@ import { FLOOR_AMM_ABI, FLOOR_TOKEN_ABI, FLOOR_ZAP_ABI } from "./evm/floor/iface
 import { bytesToHex, decodeAbi, functionSelector } from "./evm/abi.ts";
 import { FLOOR_HOOK_ERRORS, FLOOR_HOOK_PROGRAM_ID } from "./v2/solana.ts";
 import { FLOOR_AMM_PROGRAM_ID } from "./solana/floor/program.ts";
+import { OTC_ERROR_NAMES, OTC_POOL_ERROR_NAMES, OTC_QUOTE_ERROR_NAMES } from "./v2/otcErrors.ts";
 
 export const FLOOR_ERROR_CODES = [
 
@@ -91,7 +92,61 @@ export const SOLANA_ERROR_NAMES = [
   "GenesisDustNotYet", "GenesisConvertCapped", "GenesisPriceStale", "GenesisConvertSlippage", "GenesisSolNotConverted",
   "GenesisWagmiWrongState", "GenesisWagmiNoPreset", "GenesisWagmiQuoteNotListed", "HolderDestNotSet", "NotTeamMember",
   "BurnTooLarge", "NothingToSettle", "HolderPositionExists", "HolderPositionNotEmpty", "HolderBookMismatch", "DeadAccountNotDead",
-  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull",
+  "HookAccountsMissing", "RowTooManyRanges", "RowNotFeasible", "OgFull", "DealFeeOverCap", "DealFeeFixed",
+  "DealEscrowSteps", "DealEscrowExpiry", "DealEscrowTarget", "DealEscrowNotArmed", "DealEscrowTooSoon", "DealEscrowDone", "DealEscrowExpired", "DealEscrowNotExpired", "DealEscrowFunding", "DealEscrowNotParty",
+  "DealEscrowAgency", "DealEscrowProofNotRequired", "DealEscrowProofState", "DealEscrowWindowClosed", "DealEscrowNoObjectionLeft", "DealEscrowNotProven", "DealEscrowVersion",
+
+  "RefVolumeBookFull",
+
+  "OfficeNotMember", "OfficeNotController", "OfficeFull", "OfficeAlreadyMember", "OfficeShareSum", "OfficeOverShare", "OfficeNoCash", "OfficePositions", "OfficeZeroAmount", "OfficeZeroUnits", "OfficeZeroValue", "OfficeNotHeld", "OfficeMergeSize", "OfficeNotMergeable", "OfficeMergeMismatch", "OfficeNotSeller", "OfficeWrongQuote", "OfficeControllerLeaves", "OfficeSlippage", "OfficeOverflow", "OfficeExists", "OfficeMergeLocked", "OfficeNoMerge", "AgencyDealRoster", "AgencyDealState", "AgencyDealRequired",
+
+  "AgencyPlace", "AgencyCutUp", "AgencyUnits", "AgencyNoKols", "AgencyKey", "AgencyOfferExpired", "AgencyTeamBuyLocked", "AgencyReserve", "AgencyOp", "AgencySeatRetired", "AgencyRetired", "AgencyNotPool", "AgencyLastKol", "AgencyOfferChanged",
+
+  "OfficeFloorUnlisted", "OfficeRunsAnother", "OfficeNotClosed",
+
+  ...OTC_ERROR_NAMES,
+
+  "EscrowSwitch", "EscrowExists", "EscrowSteps", "EscrowParties", "EscrowAsset", "EscrowLaunch", "EscrowDeadline", "EscrowNotFound", "EscrowKind", "EscrowTarget",
+  "EscrowNotArmed", "EscrowTooSoon", "EscrowDone", "EscrowExpired", "EscrowNotExpired", "EscrowOverflow", "EscrowParty", "EscrowProofNotRequired", "EscrowProofState",
+  "EscrowWindowClosed", "EscrowNoObjectionLeft", "EscrowNotProven", "EscrowNotClosable", "EscrowFunding",
+
+  "NothingToRelease",
+
+  "ReleaseTooEarly", "ReleaseTooLate",
+
+  "GiveRefused", "TeamLaunchRefused", "ProposalExpired", "TeamVoteNeeded", "ProposalNotOpen", "AlreadyVoted", "NotTeamVoter", "NoHoldersPlace", "ProposalLive", "TeamAddMismatch",
+
+  "TsZero", "TsOverflow", "TsTerms", "TsLocked", "TsRange", "TsOutsideTail", "TsBelowPrice", "TsBelowFloorCost", "TsRate", "TsFull", "TsAccountMissing",
+
+  "OtcBelowFloorCost", "OtcLockShort", "OtcAllowanceShort", "OtcPaused",
+
+  "LendClosed", "LendRate", "LendTerm", "LendMinTake", "LendExpiry", "LendExpired", "LendTakeSmall", "LendTakeBig", "LendNotBacked", "LendNoFloor", "LendNotDue", "LendDue", "LendZero", "LendNotBorrower", "LendNotLender", "LendNotOwner", "LendNotRepaid", "LendRepaid", "LendNotFound", "LendExists", "LendOverMax",
+
+  "LendLtv", "LendKind", "LendMode", "LendAbove", "LendStackLtv", "LendStackCover", "LendQuote", "LendPoolBusy", "LendNotTeam",
+  "TeamAllowance", "TeamNoTokens",
+
+  ...OTC_POOL_ERROR_NAMES, "TeamSplitInvalid",
+
+  "OtcTeamPaused", "OtcTeamBonding", "OtcTeamNoCk",
+
+  "OtcInBonding",
+
+  "OtcPositionBasis", "OtcPositionLine", "OtcPositions", "OtcPositionIndex", "OtcPositionQuote",
+
+  "Unimplemented", "InviteExists", "InviteNotFound", "InviteWaiting", "InviteLoop", "LaunchOfficeExists", "LaunchOfficeFull",
+  "OfficeSeatLockShort", "OfficeSeatLockNotPayer",
+
+  ...OTC_QUOTE_ERROR_NAMES,
+
+  "LendFee", "LendLevelSig", "LendCoverOff",
+
+  "LendPlvr",
+
+  "OfferNotWaiting", "OfferWrongParty", "OfferWindow", "OfferBadWindow", "OfferLoop", "OfferWaiting", "GiveWaiting", "DealSeatGive", "OfferPaidOut", "KolDealNotWaiting", "KolDealVote", "KolDealNotStarted", "Expired",
+
+  "AutoBuyAmountZero", "AutoBuyReserveNeedsRefill", "AutoBuyOverflow", "AutoBuyNotCovered", "AutoBuyLedger", "AutoBuyAccounts", "AutoBuyNotRun", "AutoBuyQuoteHooked",
+
+  "AccelerateBurnOverCap", "AcceleratePaused",
 ] as const;
 
 export const SOLANA_ERROR_BASE = 6000;
@@ -99,13 +154,74 @@ export const SOLANA_ERROR_BASE = 6000;
 const EXACT: Readonly<Record<string, FloorErrorCode>> = {
   SlippageExceeded: "SlippageExceeded", GenesisConvertSlippage: "SlippageExceeded", QuoteShort: "SlippageExceeded",
   Expired: "DeadlineExpired",
-  NothingToDo: "NothingToDo", NothingToSettle: "NothingToDo", NothingToUnlock: "NothingToDo", NobodyBacked: "NothingToDo",
+  NothingToDo: "NothingToDo", NothingToRelease: "NothingToDo", ReleaseTooLate: "NothingToDo", NothingToSettle: "NothingToDo", NothingToUnlock: "NothingToDo", NobodyBacked: "NothingToDo",
   SellTooLarge: "SellTooLarge", Overflow: "Overflow", MathFailed: "MathFailed",
   BadArgument: "BadArgument", BadValue: "BadArgument", BadDecimals: "BadArgument", SwapDataNotEmpty: "BadArgument",
   BadAccount: "BadAccount", HolderBookMismatch: "BadAccount", HookAccountsMissing: "BadAccount", DeadAccountNotDead: "BadAccount",
   HolderPositionExists: "BadAccount", HolderPositionNotEmpty: "BadAccount", UnknownLaunch: "BadAccount",
   QuoteNotListed: "QuoteNotListed", QuoteDisabled: "QuoteNotListed", QuoteListed: "QuoteNotListed", QuoteRowCannotOpen: "QuoteNotListed",
   QuoteTransferShort: "TransferFailed", NativeTransferFailed: "TransferFailed", SwapFailed: "TransferFailed", Reentrancy: "TransferFailed",
+
+  OfficeNotMember: "NotAuthorized", OfficeNotController: "NotAuthorized", OfficeNotSeller: "NotAuthorized", OfficeControllerLeaves: "Locked", OfficeMergeLocked: "Locked",
+  OfficeFull: "BadArgument", OfficeAlreadyMember: "BadArgument", OfficeShareSum: "BadArgument", OfficeOverShare: "BadArgument", OfficeNoCash: "BadArgument",
+  OfficePositions: "BadArgument", OfficeZeroAmount: "BadArgument", OfficeZeroUnits: "BadArgument", OfficeZeroValue: "BadArgument", OfficeNotHeld: "BadArgument",
+  OfficeMergeSize: "BadArgument", OfficeNotMergeable: "BadArgument", OfficeMergeMismatch: "BadArgument", OfficeWrongQuote: "BadArgument", OfficeExists: "BadArgument", OfficeNoMerge: "BadArgument", AgencyDealRoster: "BadArgument", AgencyDealState: "Locked", AgencyDealRequired: "BadArgument",
+  OfficeSlippage: "SlippageExceeded", OfficeOverflow: "Overflow",
+
+  OfficeFloorUnlisted: "QuoteNotListed", OfficeRunsAnother: "Locked", OfficeNotClosed: "Locked",
+
+  GiveRefused: "TeamSlot", TeamLaunchRefused: "TeamSlot", NotTeamVoter: "NotAuthorized", NoHoldersPlace: "TeamSlot", AlreadyVoted: "Locked",
+  ProposalExpired: "DeadlineExpired", ProposalNotOpen: "Locked", ProposalLive: "Locked", TeamAddMismatch: "NotAuthorized", TeamVoteLocked: "Locked", TeamVoteNeeded: "NotAuthorized",
+
+  LendClosed: "Locked", LendRate: "BadArgument", LendTerm: "BadArgument", LendMinTake: "BadArgument", LendExpiry: "BadArgument",
+  LendExpired: "DeadlineExpired", LendTakeSmall: "BadArgument", LendTakeBig: "BadArgument", LendNotBacked: "BadArgument", LendNoFloor: "Locked",
+  LendNotDue: "Locked", LendDue: "Locked", LendZero: "BadArgument", LendNotBorrower: "NotAuthorized", LendNotLender: "NotAuthorized",
+  LendNotOwner: "NotAuthorized", LendNotRepaid: "Locked", LendRepaid: "Locked", LendNotFound: "BadAccount", LendExists: "BadArgument", LendOverMax: "BadArgument",
+  LendLtv: "BadArgument", LendKind: "BadArgument", LendMode: "BadArgument", LendAbove: "BadArgument", LendStackLtv: "BadArgument", LendStackCover: "BadArgument",
+  LendQuote: "QuoteNotListed", LendPoolBusy: "Locked", LendNotTeam: "NotAuthorized", TeamAllowance: "BadArgument", TeamNoTokens: "BadArgument",
+
+  EscrowSwitch: "NotConfigured", EscrowExists: "BadArgument", EscrowSteps: "BadArgument", EscrowParties: "BadArgument", EscrowAsset: "BadArgument",
+  EscrowDeadline: "BadArgument", EscrowKind: "BadArgument", EscrowProofNotRequired: "BadArgument", EscrowLaunch: "BadAccount", EscrowNotFound: "BadAccount",
+  EscrowTarget: "Locked", EscrowNotArmed: "Locked", EscrowTooSoon: "Locked", EscrowNotExpired: "Locked", EscrowProofState: "Locked", EscrowNotProven: "Locked",
+  EscrowNotClosable: "Locked", EscrowDone: "NothingToDo", EscrowNoObjectionLeft: "NothingToDo", EscrowExpired: "DeadlineExpired", EscrowWindowClosed: "DeadlineExpired",
+  EscrowOverflow: "Overflow", EscrowFunding: "TransferFailed", EscrowParty: "NotAuthorized",
+
+  AgencyPlace: "TeamSlot", AgencySeatRetired: "TeamSlot", AgencyCutUp: "BadArgument", AgencyUnits: "BadArgument", AgencyKey: "BadArgument",
+  AgencyRetired: "BadArgument", AgencyOfferChanged: "BadArgument", AgencyNotPool: "BadAccount", AgencyNoKols: "BadArgument",
+  AgencyOfferExpired: "DeadlineExpired", AgencyTeamBuyLocked: "Locked", AgencyReserve: "Locked", AgencyOp: "Locked", AgencyLastKol: "Locked",
+
+  OtcClosed: "Locked", OtcNotDue: "Locked", OtcTradedNow: "Locked", OtcExpired: "DeadlineExpired", OtcCostOverMax: "SlippageExceeded",
+  OtcMode: "BadArgument", OtcDiscount: "BadArgument", OtcPriceZero: "BadArgument", OtcLockTooLong: "BadArgument", OtcMinFill: "BadArgument",
+  OtcExpiry: "BadArgument", OtcFillSmall: "BadArgument", OtcFillBig: "BadArgument", OtcZero: "BadArgument", OtcExists: "BadArgument",
+  OtcNotBuyer: "NotAuthorized", OtcNotSeller: "NotAuthorized", OtcNotFound: "BadAccount", OtcFunding: "TransferFailed",
+
+  OtcBelowFloorCost: "BadArgument", OtcLockShort: "BadArgument", OtcAllowanceShort: "BadArgument", OtcPaused: "Locked",
+
+  TsZero: "BadArgument", TsOverflow: "Overflow", TsTerms: "BadArgument", TsLocked: "Locked", TsRange: "BadArgument", TsOutsideTail: "BadArgument",
+  TsBelowPrice: "BadArgument", TsBelowFloorCost: "BadArgument", TsRate: "BadArgument", TsFull: "Locked", TsAccountMissing: "BadAccount",
+
+  ReleaseTooEarly: "Locked",
+
+  OtcPoolNotFound: "BadAccount", OtcPoolNotOwner: "NotAuthorized", OtcPoolPaused: "Locked", OtcPoolNoLot: "Locked", OtcPoolMinOut: "SlippageExceeded",
+  OtcPoolExists: "BadArgument", OtcPoolCap: "BadArgument", OtcPoolNoBook: "BadArgument", OtcPoolSpread: "BadArgument", OtcPoolSplitShares: "BadArgument",
+  OtcPoolCash: "BadArgument", OtcPoolTokens: "BadArgument", OtcPoolWithdraw: "BadArgument", TeamSplitInvalid: "BadArgument",
+  OtcTeamPaused: "Locked", OtcTeamBonding: "Locked", OtcTeamNoCk: "BadArgument", OtcInBonding: "Locked",
+  OtcPositionBasis: "BadArgument", OtcPositionLine: "BadArgument", OtcPositions: "BadArgument", OtcPositionIndex: "BadArgument", OtcPositionQuote: "BadArgument",
+
+  Unimplemented: "NotConfigured", InviteExists: "BadArgument", InviteNotFound: "BadAccount", InviteWaiting: "Locked", InviteLoop: "BadArgument",
+  LaunchOfficeExists: "BadArgument", LaunchOfficeFull: "BadArgument", OfficeSeatLockShort: "TransferFailed", OfficeSeatLockNotPayer: "NotAuthorized",
+
+  OtcQuoteOff: "Locked", OtcQuoteNoBucket: "Locked", OtcQuoteAddClosed: "NotAuthorized", OtcQuoteNotFound: "BadAccount", OtcQuotesFull: "BadArgument", OtcQuoteHasCash: "BadArgument",
+  OtcQuoteUnlisted: "BadArgument", OtcQuoteTeam: "BadArgument", OtcQuoteExists: "BadArgument", OtcQuoteScreen: "BadArgument", OtcPoolQuotesOpen: "BadArgument",
+
+  LendFee: "BadArgument", LendLevelSig: "NotAuthorized", LendCoverOff: "Locked",
+  LendPlvr: "BadArgument",
+
+  OfferNotWaiting: "Locked", OfferWrongParty: "NotAuthorized", OfferWindow: "DeadlineExpired", OfferBadWindow: "BadArgument", OfferLoop: "BadArgument", OfferWaiting: "Locked",
+  GiveWaiting: "Locked", DealSeatGive: "TeamSlot", OfferPaidOut: "Locked", KolDealNotWaiting: "Locked", KolDealVote: "NotAuthorized", KolDealNotStarted: "Locked",
+  AutoBuyAmountZero: "BadArgument", AutoBuyReserveNeedsRefill: "BadArgument", AutoBuyOverflow: "BadArgument", AutoBuyNotCovered: "BadArgument", AutoBuyLedger: "BadArgument",
+  AutoBuyAccounts: "BadAccount", AutoBuyNotRun: "BadArgument", AutoBuyQuoteHooked: "BadArgument",
+  AccelerateBurnOverCap: "BadArgument", AcceleratePaused: "Locked",
   CreatesPaused: "CreatesPaused",
   PresetInvalid: "PresetUnavailable", PresetIdNotNext: "PresetUnavailable", PresetDeleted: "PresetUnavailable", PresetDisabled: "PresetUnavailable",
   PresetUnchecked: "PresetUnavailable", RowTooManyRanges: "PresetUnavailable", RowNotFeasible: "PresetUnavailable",
@@ -114,11 +230,20 @@ const EXACT: Readonly<Record<string, FloorErrorCode>> = {
   OverOwed: "OverOwed", ClaimsShort: "OverOwed", UnknownClaimType: "UnknownClaimType",
   TeamSlotRateOverMax: "TeamSlot", TeamSlotFull: "TeamSlot", TeamSlotPaid: "TeamSlot", TeamSlotExists: "TeamSlot", TeamSlotNoRequest: "TeamSlot",
   NotPendingHandle: "TeamSlot", BadMember: "TeamSlot", HandleAlreadyBound: "TeamSlot",
+  DealFeeOverCap: "TeamSlot", DealFeeFixed: "TeamSlot",
+  DealEscrowSteps: "BadArgument", DealEscrowExpiry: "BadArgument", DealEscrowFunding: "TransferFailed",
+  DealEscrowTarget: "Locked", DealEscrowNotArmed: "Locked", DealEscrowTooSoon: "Locked", DealEscrowNotExpired: "Locked",
+  DealEscrowDone: "NothingToDo", DealEscrowExpired: "DeadlineExpired", DealEscrowNotParty: "NotAuthorized",
+
+  DealEscrowAgency: "BadArgument", AgencyGas: "TransferFailed", DealEscrowProofNotRequired: "BadArgument", DealEscrowVersion: "BadArgument", RefVolumeBookFull: "BadArgument",
+  DealEscrowProofState: "Locked", DealEscrowNotProven: "Locked", DealEscrowWindowClosed: "DeadlineExpired", DealEscrowNoObjectionLeft: "NothingToDo",
   TraderRefMismatch: "Referral", TraderRefSet: "Referral", OgFull: "Referral", BadReferralSig: "Referral", BadSignature: "Referral", ReferralSigExpired: "Referral",
   BurnTooLarge: "BurnTooLarge", PageFull: "PageFull",
   NotAuthority: "NotAuthorized", NotUpgradeAuthority: "NotAuthorized", NotPriceUpdater: "NotAuthorized", RoleNotHeld: "NotAuthorized",
   NotTeamMember: "NotAuthorized", NotCreator: "NotAuthorized", NotTimelock: "NotAuthorized", NotReferralAuthority: "NotAuthorized",
   NotRouter: "NotAuthorized", NotProgram: "NotAuthorized", NotToken: "NotAuthorized",
+
+  BadPath: "BadArgument", ApproveFailed: "TransferFailed", TransferFailed: "TransferFailed", RefundFailed: "TransferFailed", NoRouterCode: "NotConfigured",
   TreasuryNotSet: "NotConfigured", TreasuryUnset: "NotConfigured", HolderDestNotSet: "NotConfigured", HolderDestUnset: "NotConfigured",
 };
 
@@ -212,6 +337,11 @@ export const LIBRARY_ERRORS_EVM: Readonly<Record<string, FloorErrorCode>> = Obje
   "Error(string)": "Unknown", "Panic(uint256)": "Unknown",
 });
 
+export const FLOOR_ROUTER_ERRORS: readonly string[] = Object.freeze([
+  "NotRouter()", "SwapFailed(bytes)", "SwapDataNotEmpty()", "BadPath()", "QuoteShort()", "SlippageExceeded()", "Expired()", "BadValue()",
+  "Reentrancy()", "NoRouterCode()", "ApproveFailed()", "TransferFailed()", "RefundFailed()",
+]);
+
 interface Sig { name: string; types: string[]; argNames: string[] }
 let sigs: Map<string, Sig> | undefined;
 function sigTable(): Map<string, Sig> {
@@ -230,6 +360,7 @@ function sigTable(): Map<string, Sig> {
   for (const n of V2_ERRORS_EVM) add(`${n}()`);
   for (const s of V2_ERRORS_ARGS_EVM) add(s);
   for (const s of Object.keys(LIBRARY_ERRORS_EVM)) add(s, s === "Panic(uint256)" ? ["code"] : []);
+  for (const s of FLOOR_ROUTER_ERRORS) add(s, s === "SwapFailed(bytes)" ? ["reason"] : []);
   for (const r of EVM_ERRORS) if (r.signature) add(r.signature);
   return sigs;
 }

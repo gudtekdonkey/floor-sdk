@@ -80,9 +80,17 @@ fn sell(l: &mut Launch, tokens: u64) -> u64 {
     trade::sell(&mut l.book, &l.split, l.supply, tokens, 0).map(|r| r.tokens_in - r.unfilled).unwrap_or(0)
 }
 
+pub fn reached_last_stack(l: &Launch) -> bool {
+    l.book.ranges[..l.book.n_ranges as usize]
+        .iter()
+        .rev()
+        .find(|r| r.kind == floor_math::v2::book::KIND_SALE_BAND)
+        .is_some_and(|r| r.ask_left < r.tokens)
+}
+
 pub fn states() -> Vec<State> {
     let mut out = vec![];
-    for (preset, row) in [(1u8, rows::wagmi()), (3, rows::moonshot())] {
+    for (preset, row) in [(1u8, rows::wagmi()), (3, rows::moonshot()), (6, rows::hodl()), (7, rows::wagmi70()), (8, rows::chad())] {
         for q in [USDC, SOL] {
             let rv = from_design(&row).expect("row");
             let mut l = create(&rv, &q.ctx()).expect("create");
@@ -94,14 +102,24 @@ pub fn states() -> Vec<State> {
             }
             push("window-half", &l);
             outside += { let g = l.raise * 6 / 10; buy(&mut l, g) };
-            assert!(l.book.graduated, "graduated");
-            push("graduated", &l);
+            assert!(l.book.accumulating, "accumulating");
+            push("accumulating", &l);
             for i in 0..40 {
                 outside += { let g = l.raise / 10 * (1 + i % 3); buy(&mut l, g) };
             }
             push("stacks", &l);
             for _ in 0..12 {
                 outside -= sell(&mut l, outside / 20);
+            }
+            if preset == 8 {
+                for _ in 0..400 {
+                    if reached_last_stack(&l) {
+                        break;
+                    }
+                    outside += buy(&mut l, q.units(5_000_000.0));
+                }
+                assert!(reached_last_stack(&l), "Chad reached Stack 9");
+                push("stack9", &l);
             }
             push("bought-back", &l);
             for _ in 0..4 {
@@ -146,6 +164,7 @@ pub fn launch_account(s: &State) -> LaunchV2Account {
         flags: r.flags,
         platform_ms_bps: r.platform_ms_bps,
         floor_ms_bps: r.floor_ms_bps,
+        holder_ms_bps: r.holder_ms_bps,
         listed: 1,
         ..Default::default()
     };

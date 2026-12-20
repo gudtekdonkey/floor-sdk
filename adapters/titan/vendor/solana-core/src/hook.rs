@@ -10,6 +10,7 @@ pub const FLOOR_HOOK_ID: Pubkey = pubkey!("HVo1eRwj5SHtjkmHa4cVSV5KeL2BenN2d5qM2
 pub const HOOK_METAS: usize = 6;
 pub const SWAP_METAS_V2: usize = SWAP_METAS + HOOK_METAS;
 pub const SWAP_METAS_V2_QUOTE_HOOKED: usize = SWAP_METAS_V2 + HOOK_METAS + 1;
+pub const REF_VOLUME_BOOK_METAS: usize = 1;
 
 pub fn extra_metas_pda(base_mint: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[b"extra-account-metas", base_mint.as_ref()], &FLOOR_HOOK_ID).0

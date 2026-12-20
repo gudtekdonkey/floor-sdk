@@ -5,11 +5,11 @@ as `pkg/liquidity-source/floor-amm`: pool discovery and state tracking from the 
 simulator that walks each launch's book with a Go port of the FLOOR Program's reference math (`math/v2`), tested
 against the protocol's golden book walks (`math/v2/testdata`, copied verbatim).
 
-It applies to upstream commit `62d6685c`.
+It applies to upstream commit `2cc0a89f`.
 
 ```
 git clone https://github.com/KyberNetwork/kyberswap-dex-lib && cd kyberswap-dex-lib
-git checkout 62d6685c
+git checkout 2cc0a89f
 git am /path/to/floor-amm-v2.patch
 go vet ./pkg/liquidity-source/floor-amm/...
 go test -count=1 ./pkg/liquidity-source/floor-amm/...

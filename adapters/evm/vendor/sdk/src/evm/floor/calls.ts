@@ -1,11 +1,11 @@
 
 
-import { bytesToHex, checksumAddress, encodeAbi, hexToBytes } from "../abi.ts";
+import { bytesToHex, checksumAddress, encodeAbi, encodeCall, hexToBytes } from "../abi.ts";
 import { keccak256 } from "../keccak.ts";
 import { decodeErrorResult, decodeFunctionResult, encodeFunctionData } from "../items.ts";
 import type { ArgsOf, FunctionName, ResultOf } from "../items.ts";
 import { EVM_TOKEN_SCALE } from "../../v2/market-evm.ts";
-import { CLAIM_KNOWN, CLAIM_SHARE_BOUGHT, CLAIM_TEAM_BUY, EVM_TOKEN_DECIMALS, FLOOR_AMM_ABI, FLOOR_TOKEN_ABI, FLOOR_ZAP_ABI, MATH_ERROR_CODES, NATIVE_QUOTE } from "./iface.ts";
+import { CLAIM_KNOWN, CLAIM_SHARE_BOUGHT, CLAIM_TEAM_BUY, FLOOR_AMM_ABI, FLOOR_AMM_UNFROZEN_ERRORS, FLOOR_AMM_UNFROZEN_FUNCTIONS, FLOOR_TOKEN_ABI, FLOOR_ZAP_ABI, MATH_ERROR_CODES, NATIVE_QUOTE } from "./iface.ts";
 import { freshRegistryPrice } from "../../registryPrice.ts";
 import { MAX_METADATA_BASE_LEN, MAX_NAME_LEN, MAX_SYMBOL_LEN, MAX_URI_LEN, METADATA_BASE_SCHEMES, metadataBaseOk } from "../../solana/floor/instructions.ts";
 import type { RegistryPrice } from "../../registryPrice.ts";
@@ -25,6 +25,14 @@ export function floorAmmCall<N extends FloorAmmFunction>(to: string, name: N, ar
   return { to: checksumAddress(to), data: encodeFunctionData(FLOOR_AMM_ABI, name, args as Record<string, unknown>), value };
 }
 
+export function releaseStackCall(p: { floorAmm: string; launchId: bigint; burn?: bigint }): EvmCall {
+  if (p.launchId < 0n) throw new RangeError("releaseStack: launchId is a uint256");
+  const burn = p.burn ?? 0n;
+  if (burn < 0n || burn > 0xffff_ffff_ffff_ffffn) throw new RangeError("releaseStack: burn is a uint64");
+
+  return { to: checksumAddress(p.floorAmm), data: bytesToHex(encodeCall("releaseStack(uint256,uint64)", [p.launchId, burn])), value: 0n };
+}
+
 export function floorZapCall<N extends FloorZapFunction>(to: string, name: N, args: ArgsOf<typeof FLOOR_ZAP_ABI, N>, value = 0n): EvmCall {
   return { to: checksumAddress(to), data: encodeFunctionData(FLOOR_ZAP_ABI, name, args as Record<string, unknown>), value };
 }
@@ -38,7 +46,7 @@ export function decodeFloorAmmResult<N extends FloorAmmFunction>(name: N, data: 
 }
 
 export function decodeFloorError(data: string): { name: string; args: Record<string, any>; mathError?: string } | null {
-  const e = decodeErrorResult([...FLOOR_AMM_ABI, ...FLOOR_ZAP_ABI, ...FLOOR_TOKEN_ABI], data);
+  const e = decodeErrorResult([...FLOOR_AMM_ABI, ...FLOOR_AMM_UNFROZEN_ERRORS, ...FLOOR_ZAP_ABI, ...FLOOR_TOKEN_ABI], data);
   if (e?.name === "MathFailed") return { ...e, mathError: MATH_ERROR_CODES[Number(e.args.code)] ?? `code ${e.args.code}` };
   return e;
 }
@@ -158,7 +166,9 @@ export const decodeQuoteEntry = (data: string): EvmQuoteEntry => (decodeFloorAmm
 
 export function teamSlotAddCall(p: { floorAmm: string; quote?: string; launchId: bigint; key: string; kind: number; amount: bigint; payNow?: boolean }): EvmCall {
   if (p.amount <= 0n) throw new RangeError("a Team Slot place takes > 0 shares");
-  return floorAmmCall(p.floorAmm, "teamSlotAdd", { launchId: p.launchId, key: p.key, kind: BigInt(p.kind), amount: p.amount, payNow: p.payNow ?? true });
+  return floorAmmCall(p.floorAmm, "teamSlotAddDealV3", {
+    launchId: p.launchId, key: p.key, kind: BigInt(p.kind), amount: p.amount, dealFeeBps: 0n, agency: "0x0000000000000000000000000000000000000000", agencyBps: 0n,
+  });
 }
 
 export const walletKey = (wallet: string): string => "0x" + "00".repeat(12) + checksumAddress(wallet).slice(2).toLowerCase();
