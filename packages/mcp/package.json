@@ -1,0 +1,59 @@
+{
+  "name": "@floorlaunchpad/mcp",
+  "version": "0.1.0",
+  "description": "An MCP server that lets your AI agent read, quote, buy, sell and claim on FLOOR (Solana and EVM chains). It runs on your computer and signs nothing unless you switch that on",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "floor",
+    "launchpad",
+    "solana",
+    "evm"
+  ],
+  "author": "FLOOR",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/gudtekdonkey/floor-sdk/tree/HEAD/packages/mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gudtekdonkey/floor-sdk.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": "https://github.com/gudtekdonkey/floor-sdk/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "floor-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "src/**/*.ts",
+    "README.md",
+    "npm-shrinkwrap.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "prepare": "tsc -p .",
+    "prepublishOnly": "npm test",
+    "start": "node src/index.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "smoke": "node test/smoke.ts",
+    "fork": "node test/evm-fork.ts"
+  },
+  "dependencies": {
+    "@floorlaunchpad/sdk": "0.8.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "viem": "2.58.13",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  }
+}
